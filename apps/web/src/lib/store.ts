@@ -1,5 +1,6 @@
 import { isUuid, slug, type Material } from '@valenzia/shared'
 import type { BiomeArea, Poi, Territory, World } from '../types'
+import { UnsupportedPng, decodeLayerPng, encodeLayerPng } from './png'
 
 export { slug }
 
@@ -46,33 +47,12 @@ export function normalizeWorld(raw: Partial<World>, fallbackMaterials: Material[
  * As camadas sao rasters de 7,7M de posicoes -- nao cabem em JSON. Viram PNG,
  * com o numero do slot distribuido em R + G*256. Sao poucos valores em areas
  * chapadas, entao o PNG comprime muito bem.
+ *
+ * O PNG e montado a mao (ver png.ts), sem canvas: o canvas tratava o pixel
+ * como cor e trocava bits ao gravar.
  */
-export function encodeLayer(
-  layer: Uint16Array,
-  width: number,
-  height: number,
-): Promise<Blob> {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Canvas 2D indisponivel neste navegador.')
-  const image = ctx.createImageData(width, height)
-  const out = image.data
-  for (let i = 0; i < layer.length; i++) {
-    const v = layer[i]
-    const o = i * 4
-    out[o] = v & 0xff
-    out[o + 1] = (v >> 8) & 0xff
-    out[o + 3] = 255
-  }
-  ctx.putImageData(image, 0, 0)
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('Falha ao gerar PNG'))),
-      'image/png',
-    )
-  })
+export function encodeLayer(layer: Uint16Array, width: number, height: number): Promise<Blob> {
+  return encodeLayerPng(layer, width, height)
 }
 
 /**
@@ -95,6 +75,22 @@ export async function decodeLayer(
   width: number,
   height: number,
 ): Promise<Uint16Array> {
+  // Caminho exato: le o PNG a mao. O canvas so entra para formatos que o
+  // leitor nao conhece (PNG com paleta, 16 bits...).
+  try {
+    const bytes = new Uint8Array(
+      typeof source === 'string'
+        ? await (await fetch(source)).arrayBuffer()
+        : await source.arrayBuffer(),
+    )
+    const png = await decodeLayerPng(bytes)
+    if (png.width !== width || png.height !== height) {
+      throw new LayerSizeError(png.width, png.height, width, height)
+    }
+    return png.layer
+  } catch (err) {
+    if (!(err instanceof UnsupportedPng)) throw err
+  }
   const bitmap = await loadBitmap(source)
   try {
     // Uma camada de outro tamanho (rascunho de antes de uma conversao, por
