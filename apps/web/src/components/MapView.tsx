@@ -281,6 +281,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, view, paletteVersion])
 
+  // Chaves do que o chao e a costa realmente leem: trocar a cor de um pais
+  // nao pode repintar as texturas do chao nem retracar a costa.
+  const groundKey = useMemo(() => JSON.stringify(materials), [materials])
+  const phaseKey = useMemo(() => materials.map((m) => m.code + ':' + m.phase).join(','), [materials])
+
   // O chao do vetor so depende do terreno e dos materiais, nao da visao.
   useLayoutEffect(() => {
     const canvas = document.createElement('canvas')
@@ -295,7 +300,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       groundRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, paletteVersion])
+  }, [base, groundKey])
 
   /* --------------------------------------------------- mascara da selecao */
   const selectionMask = useMemo(() => {
@@ -377,7 +382,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       alive = false
       clearTimeout(timer)
     }
-  }, [base, terrainVersion, paletteVersion])
+  }, [base, terrainVersion, phaseKey])
 
   // Refaz os contornos quando a pintura assenta -- nunca durante a pincelada.
   useEffect(() => {

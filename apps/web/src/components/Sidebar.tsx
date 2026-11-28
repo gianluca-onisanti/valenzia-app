@@ -20,6 +20,7 @@ import type {
   World,
 } from '../types'
 import type { SlotStats } from './MapView'
+import { ColorInput, RangeInput } from './DeferredInput'
 import type { PhaseTotals, SpeckReport } from '../lib/layers'
 import { BIOMES, BIOME_TYPES } from '../lib/biomes'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
@@ -445,10 +446,9 @@ function MaterialEditor(props: SidebarProps & { material: Material }) {
       <div className="field-row">
         <div className="field">
           <label>Cor</label>
-          <input
-            type="color"
+          <ColorInput
             value={m.color}
-            onChange={(e) => props.onUpdateMaterial(m.code, { color: e.target.value })}
+            onChange={(color) => props.onUpdateMaterial(m.code, { color })}
           />
         </div>
         <div className="field">
@@ -484,10 +484,9 @@ function MaterialEditor(props: SidebarProps & { material: Material }) {
           <div className="field">
             <label title="Sem segunda cor, o padrao so clareia e escurece">2a cor</label>
             <div className="inline-controls">
-              <input
-                type="color"
+              <ColorInput
                 value={texture.color2 ?? m.color}
-                onChange={(e) => setTexture({ color2: e.target.value })}
+                onChange={(color2) => setTexture({ color2 })}
               />
               {texture.color2 && (
                 <button
@@ -507,24 +506,22 @@ function MaterialEditor(props: SidebarProps & { material: Material }) {
         <div className="field-row">
           <div className="field">
             <label>Intensidade</label>
-            <input
-              type="range"
+            <RangeInput
               min={0}
               max={1}
               step={0.05}
               value={texture.intensity ?? 0.5}
-              onChange={(e) => setTexture({ intensity: Number(e.target.value) })}
+              onChange={(intensity) => setTexture({ intensity })}
             />
           </div>
           <div className="field">
             <label>Escala</label>
-            <input
-              type="range"
+            <RangeInput
               min={4}
               max={512}
               step={4}
               value={texture.scale ?? 64}
-              onChange={(e) => setTexture({ scale: Number(e.target.value) })}
+              onChange={(scale) => setTexture({ scale })}
             />
           </div>
         </div>
@@ -646,10 +643,9 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
           onChange={(e) => props.onUpdateTerritory(t.slot, { name: e.target.value })}
         />
         <div className="swatch-row">
-          <input
-            type="color"
+          <ColorInput
             value={t.color}
-            onChange={(e) => props.onUpdateTerritory(t.slot, { color: e.target.value })}
+            onChange={(color) => props.onUpdateTerritory(t.slot, { color })}
           />
           <span className="muted small">{label.one}</span>
           <button className="chip" onClick={() => props.onPaintWith('territory', t.slot)}>
