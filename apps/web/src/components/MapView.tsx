@@ -97,7 +97,7 @@ interface MapViewProps {
   allowed: Stencil
   /** Raio do pincel, em pixels do mapa. */
   brushSize: number
-  /** Nao invadir: a tinta so pega no vazio ou no que ja e do slot armado. */
+  /** Preservar: a tinta so pega no vazio ou no que ja e do slot armado. */
   protect: boolean
   selection: Selection
   territoryStats: Map<number, SlotStats>

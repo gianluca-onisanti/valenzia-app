@@ -111,7 +111,7 @@ export function ToolDock({
                 : 'So pinta onde nao ha bioma: a tinta para na borda do vizinho'
             }
           >
-            {protectLayer === 'territory' ? 'Nao invadir paises' : 'Nao invadir biomas'}
+            Preservar
           </button>
           <kbd>P</kbd>
         </div>

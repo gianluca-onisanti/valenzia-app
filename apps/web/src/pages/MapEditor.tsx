@@ -156,7 +156,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   // Mover e o padrao: so navega, nao altera nada do mundo por acidente.
   const [tool, setTool] = useState<Tool>('move')
   const [brushSize, setBrushSize] = useState(12)
-  // Nao invadir vizinhos: lembrado neste navegador, porque e um jeito de
+  // Preservar vizinhos: lembrado neste navegador, porque e um jeito de
   // trabalhar (desenhar o mapa do zero x mexer no meio de uma campanha).
   const [protect, setProtect] = useState(() => localStorage.getItem(PROTECT_KEY) === '1')
   useEffect(() => {
@@ -606,7 +606,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         setSelection({ kind: 'territory', slot })
         setActivePaint({ layer: 'territory', slot })
         setErasing(false)
-        setTool('bucket')
+        setTool('lasso')
         return { ...w, territories: [...w.territories, entity] }
       })
     },
@@ -685,7 +685,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         const material: Material = { code, ...NEW_MATERIAL[phase], phase }
         setActivePaint({ layer: 'terrain', slot: code })
         setErasing(false)
-        setTool('brush')
+        setTool('lasso')
         return { ...w, materials: [...w.materials, material] }
       })
       setPaletteVersion((v) => v + 1)
@@ -1200,11 +1200,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onCleanSpecks={cleanSpecks}
           onPaintWith={(layer, slot) => {
             setActivePaint({ layer, slot })
-            if (layer === 'terrain') {
-              setErasing(false)
-              // Escolher um material ja entrega uma ferramenta de pintura.
-              if (tool === 'move' || tool === 'select') setTool('brush')
-            } else setErasing(false)
+            setErasing(false)
+            // Escolher o que pintar (pais, bioma, material) ja arma o laco.
+            setTool('lasso')
           }}
           onFocus={(x, y, scale) => mapRef.current?.focusOn(x, y, scale)}
           onCreateTerritory={createTerritory}

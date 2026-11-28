@@ -672,7 +672,7 @@ a.sector:hover {
   width: 120px;
 }
 
-/* Sobrepor x nao invadir: um segmentado no mesmo estilo de pilula. */
+/* Sobrepor x Preservar: um segmentado no mesmo estilo de pilula. */
 .dock-protect {
   display: flex;
   align-items: center;

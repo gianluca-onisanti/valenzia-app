@@ -158,17 +158,20 @@ No botão flutuante do canto inferior esquerdo (atalhos entre parênteses):
 - **Pincel** (`B`): pinta à mão livre. `[` e `]` mudam o tamanho, e o
   controle também aparece acima do botão.
 
+Escolher na barra lateral o que pintar (um país, bioma ou material, ou criar
+um novo) já arma o **laço**.
+
 **Apagar** (`E`, na barra de cima) faz o laço, o pincel e o balde devolverem
 a área para "sem dono". No terreno não há apagar, porque todo pixel é de
 algum material.
 
-**Sobrepor / Não invadir** (`P`, acima do botão de ferramenta, com laço,
+**Sobrepor / Preservar** (`P`, acima do botão de ferramenta, com laço,
 pincel ou balde em países, mares, zonas ou biomas) decide o que acontece ao
 passar por cima de um vizinho:
 
 - **Sobrepor**: a tinta cobre tudo. Serve para recortar um estado novo
   dentro de um reino no meio de uma campanha.
-- **Não invadir**: a tinta só pega onde não há dono, ou no que já é do
+- **Preservar**: a tinta só pega onde não há dono, ou no que já é do
   próprio território. Assim dá para desenhar países lado a lado com laços
   folgados, porque cada um para na fronteira do outro. A borracha, nesse
   modo, só apaga o território armado, e o balde clicado num vizinho não faz
