@@ -104,10 +104,6 @@ export function Toolbar(props: ToolbarProps) {
         </svg>
       </button>
 
-      {props.dirty && (
-        <span className="unsaved" title="Ha alteracoes nao salvas" aria-label="nao salvo" />
-      )}
-
       {props.activeLabel && (
         <div className="active-paint" title="O que a ferramenta vai aplicar">
           <span className="dot" style={{ background: props.activeColor ?? '#888' }} />
@@ -128,6 +124,8 @@ export function Toolbar(props: ToolbarProps) {
       <div className="spacer" />
 
       {props.status && <span className="status">{props.status}</span>}
+
+      <SaveState dirty={props.dirty} busy={props.busy} onSave={props.onSave} />
 
       <div className="segmented">
         {VIEWS.map((v) => (
@@ -270,3 +268,57 @@ export function Toolbar(props: ToolbarProps) {
     </header>
   )
 }
+
+/**
+ * O estado do salvamento, sempre a vista: alteracoes pendentes com o botao
+ * Salvar em destaque, ou a confirmacao discreta de que esta tudo gravado.
+ * O rascunho do navegador protege o trabalho, mas so o Salvar grava no
+ * servidor (e e o que o atlas, o globo dos vizinhos e outros aparelhos veem).
+ */
+function SaveState({ dirty, busy, onSave }: { dirty: boolean; busy: boolean; onSave: () => void }) {
+  if (!dirty && !busy) {
+    return (
+      <span className="save-state save-state--clean" title="Tudo gravado no servidor">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M5 12.5l4.2 4.2L19 7"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        Salvo
+      </span>
+    )
+  }
+  return (
+    <div className="save-state">
+      {dirty && !busy && (
+        <span
+          className="save-pending"
+          title="O rascunho esta guardado neste navegador, mas ainda nao no servidor"
+        >
+          <span className="save-pending-dot" aria-hidden="true" />
+          Alteracoes nao salvas
+        </span>
+      )}
+      <button
+        className="save-button"
+        disabled={busy}
+        onClick={onSave}
+        title="Gravar no servidor (Ctrl+S)"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round">
+            <path d="M5 4h11.5L20 7.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" />
+            <path d="M8 4v5h7V4M7.5 20v-6h9v6" />
+          </g>
+        </svg>
+        {busy ? 'Salvando...' : 'Salvar'}
+      </button>
+    </div>
+  )
+}
+
