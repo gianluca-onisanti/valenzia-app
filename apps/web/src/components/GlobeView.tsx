@@ -176,8 +176,8 @@ export function GlobeView(props: GlobeViewProps) {
   const [spinning, setSpinning] = useState(true)
   const [showPois, setShowPois] = useState(true)
   const [showSystem, setShowSystem] = useState(true)
-  /** Fronteiras e costa: desligadas por padrao, porque serrilham na esfera. */
-  const [showBorders, setShowBorders] = useState(false)
+  /** Fronteiras e costa, em vetor por cima da pele: ligadas por padrao. */
+  const [showBorders, setShowBorders] = useState(true)
   const [system, setSystem] = useState<{ focus: Member; others: Companion[] } | null>(null)
   const companions = useMemo(() => system?.others ?? [], [system])
   /**

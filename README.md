@@ -251,7 +251,8 @@ num planeta, as luas dele; numa lua, o planeta-mãe e as luas irmãs. As luas
 orbitam no plano do equador do planeta, e os vizinhos ficam sempre ao fundo:
 nunca tampam o corpo em foco. Clicar num vizinho abre o globo dele, e assim
 dá para passear pelo sistema. O botão **Sistema** esconde os vizinhos, e
-**Fronteiras** liga as fronteiras e a costa na esfera (desligadas por padrão).
+**Fronteiras** liga e desliga as fronteiras e a costa na esfera (ligadas por
+padrão, como no mapa plano).
 
 A pele da esfera sai do desenho vetorial do mapa, ampliado até ~16 Mpx e
 lido com interpolação bilinear. Costa e fronteiras não são pintadas nela:
