@@ -50,6 +50,7 @@ import {
   normalizeWorld,
   readDraft,
   saveDraft,
+  saveDraftThumb,
   LayerSizeError,
   slug,
   thumbnailOf,
@@ -73,6 +74,8 @@ import type {
 const HISTORY_BUDGET = 120 * 1024 * 1024
 /** Teto da textura do globo, em pixels (~64 MB de RGBA). */
 const GLOBE_TEXTURE_PIXELS = 4096 * 2048 * 2
+/** Largura da previa do atlas. */
+const THUMB_WIDTH = 512
 
 export function MapEditorPage() {
   const { bodyId = '' } = useParams()
@@ -401,6 +404,68 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [world.pois, layerVersion, base.width, base.height])
 
+  const palette: Palette = useMemo(() => {
+    const maxT = world.territories.reduce((m, t) => Math.max(m, t.slot), 0)
+    const territory = new Uint8Array((maxT + 1) * 3 + 3)
+    for (const t of world.territories) {
+      const [r, g, b] = hexToRgb(t.color)
+      territory[t.slot * 3] = r
+      territory[t.slot * 3 + 1] = g
+      territory[t.slot * 3 + 2] = b
+    }
+    const maxB = world.biomes.reduce((m, b) => Math.max(m, b.slot), 0)
+    const biome = new Uint8Array((maxB + 1) * 3 + 3)
+    for (const b of world.biomes) {
+      const [r, g, bl] = hexToRgb(BIOMES[b.type].color)
+      biome[b.slot * 3] = r
+      biome[b.slot * 3 + 1] = g
+      biome[b.slot * 3 + 2] = bl
+    }
+    return { ...materialPalette(world.materials), territory, biome }
+  }, [world.territories, world.biomes, world.materials])
+
+  /**
+   * A previa do atlas: a cara de planeta. Chao com texturas, biomas por cima e
+   * fronteiras como linha -- sem pintar os paises nem escrever nomes --
+   * qualquer que seja a visao em uso no editor. Sai do desenho vetorial, ja
+   * no tamanho final; sem os contornos prontos, do raster reduzido.
+   */
+  const makeThumbnail = useCallback(
+    async (materials: Material[]): Promise<Blob | null> => {
+      const view = { mode: 'biomas' as const, showBorders: true }
+      const scene = mapRef.current?.scene()
+      if (!scene) {
+        const raw = document.createElement('canvas')
+        raw.width = base.width
+        raw.height = base.height
+        const rawCtx = raw.getContext('2d')
+        if (!rawCtx) return null
+        paintComposite(
+          rawCtx,
+          base,
+          layers.territory,
+          layers.biome,
+          { ...palette, ...materialPalette(materials) },
+          view,
+          rectOf(0, 0, base.width - 1, base.height - 1),
+        )
+        return thumbnailOf(raw, THUMB_WIDTH)
+      }
+      const k = THUMB_WIDTH / base.width
+      const canvas = document.createElement('canvas')
+      canvas.width = THUMB_WIDTH
+      canvas.height = Math.max(1, Math.round(base.height * k))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.scale(k, k)
+      drawScene(ctx, scene, { base, materials, view, scale: k, selection: null })
+      return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'))
+    },
+    [base, layers, palette],
+  )
+
   /* ----------------------------------------------------------- rascunho */
   const scheduleDraft = useCallback(
     (nextWorld: World) => {
@@ -418,9 +483,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           biome,
           baseRevision: meta.revision,
         })
+        // O atlas mostra a edicao em andamento, antes do Salvar.
+        const thumb = await makeThumbnail(nextWorld.materials)
+        if (thumb) await saveDraftThumb(meta.id, thumb)
       }, 4000)
     },
-    [base, layers, meta.id, meta.revision],
+    [base, layers, meta.id, meta.revision, makeThumbnail],
   )
 
   const touch = useCallback(
@@ -757,8 +825,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       setBusy(true)
       try {
         const [terrain, territory, biome] = await encodeAll()
-        const texture = mapRef.current?.texture()
-        const thumbnail = texture ? await thumbnailOf(texture) : null
+        const thumbnail = await makeThumbnail(world.materials)
         // Sobrescrever de proposito: pergunta a revisao atual e manda ela.
         const expectedRevision = overwrite
           ? (await api.getBody(meta.id)).revision
@@ -791,7 +858,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         setBusy(false)
       }
     },
-    [encodeAll, meta.id, meta.revision, world],
+    [encodeAll, meta.id, meta.revision, world, makeThumbnail],
   )
 
   const exportAll = useCallback(async () => {
@@ -878,25 +945,6 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   }, [placingPoi, undo, selection, deletePoi, isolated, globe, settingsOpen, reprojectOpen, dirty, busy, save])
 
   /* -------------------------------------------------------------- paleta */
-  const palette: Palette = useMemo(() => {
-    const maxT = world.territories.reduce((m, t) => Math.max(m, t.slot), 0)
-    const territory = new Uint8Array((maxT + 1) * 3 + 3)
-    for (const t of world.territories) {
-      const [r, g, b] = hexToRgb(t.color)
-      territory[t.slot * 3] = r
-      territory[t.slot * 3 + 1] = g
-      territory[t.slot * 3 + 2] = b
-    }
-    const maxB = world.biomes.reduce((m, b) => Math.max(m, b.slot), 0)
-    const biome = new Uint8Array((maxB + 1) * 3 + 3)
-    for (const b of world.biomes) {
-      const [r, g, bl] = hexToRgb(BIOMES[b.type].color)
-      biome[b.slot * 3] = r
-      biome[b.slot * 3 + 1] = g
-      biome[b.slot * 3 + 2] = bl
-    }
-    return { ...materialPalette(world.materials), territory, biome }
-  }, [world.territories, world.biomes, world.materials])
 
   /**
    * A textura do globo, montada na hora com a mesma receita do mapa. Com

@@ -278,6 +278,7 @@ a.sidenav-item:hover {
 }
 
 .body-thumb {
+  position: relative;
   aspect-ratio: 2 / 1;
   background: radial-gradient(circle at 35% 40%, #23384a, #0c141b 70%);
   display: grid;
@@ -289,6 +290,13 @@ a.sidenav-item:hover {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.body-thumb-draft {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: rgba(10, 16, 22, 0.8);
 }
 
 .body-thumb-empty {

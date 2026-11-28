@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=../../.env src/scripts/migrate.ts",
-    "import:legacy": "tsx --env-file-if-exists=../../.env src/scripts/import-legacy.ts"
+    "import:legacy": "tsx --env-file-if-exists=../../.env src/scripts/import-legacy.ts",
+    "thumbnails": "tsx --env-file-if-exists=../../.env src/scripts/thumbnails.ts"
   },
   "dependencies": {
     "@fastify/multipart": "^9.0.0",

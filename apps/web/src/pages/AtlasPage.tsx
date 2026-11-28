@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { earthRatio, formatKm, type BodySummary, type BodyTreeNode } from '@valenzia/shared'
 import { api } from '../lib/api'
+import { readDraftThumb } from '../lib/store'
 
 /**
  * O atlas: todos os corpos celestes, cada planeta com as luas que o orbitam
@@ -71,15 +72,45 @@ export function AtlasPage() {
   )
 }
 
+/**
+ * A previa do rascunho do navegador, se houver: a edicao em andamento aparece
+ * no atlas antes do Salvar.
+ */
+function useDraftThumb(bodyId: string): string | null {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    let made: string | null = null
+    void readDraftThumb(bodyId).then((thumb) => {
+      if (!alive || !thumb) return
+      made = URL.createObjectURL(thumb.blob)
+      setUrl(made)
+    })
+    return () => {
+      alive = false
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [bodyId])
+  return url
+}
+
 function BodyCard({ body, small }: { body: BodySummary; small?: boolean }) {
   const ratio = earthRatio(body.radiusKm)
+  const draft = useDraftThumb(body.id)
   return (
     <Link to={'/atlas/' + body.id} className={'body-card' + (small ? ' body-card--small' : '')}>
       <div className="body-thumb">
-        {body.hasThumbnail ? (
+        {draft ? (
+          <img src={draft} alt="" />
+        ) : body.hasThumbnail ? (
           <img src={api.thumbnailUrl(body.id, body.revision)} alt="" loading="lazy" />
         ) : (
           <span className="body-thumb-empty">sem previa: abra e salve uma vez</span>
+        )}
+        {draft && (
+          <span className="badge body-thumb-draft" title="Previa do rascunho deste navegador">
+            nao salvo
+          </span>
         )}
       </div>
       <div className="body-info">

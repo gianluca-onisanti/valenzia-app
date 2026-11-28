@@ -229,6 +229,20 @@ fundo vira cunha no polo.
   de lugar (a longitude é a mesma nas duas projeções), e a escala no
   equador é igual.
 
+### Prévias do atlas
+
+A prévia de cada corpo tem cara de planeta: o chão com as texturas, os
+biomas por cima e as **fronteiras como linha**, sem pintar os países nem
+escrever nomes, qualquer que seja a visão em uso no editor. O Salvar manda
+a prévia nova; o servidor desenha a mesma coisa quando um corpo nasce ou é
+convertido, e `npm run thumbnails` refaz a de todos a partir do que está
+gravado (sem mexer em dados nem revisões).
+
+Enquanto você edita, o rascunho do navegador também guarda uma prévia, e o
+atlas mostra **a edição em andamento** (com o selo "não salvo") até o
+Salvar. O mesmo vale para os vizinhos no globo: uma lua editada e ainda não
+salva aparece como está no rascunho no céu do planeta.
+
 ### Guias de latitude
 
 No menu ⋮, **Guias de latitude** marca o equador e as latitudes 30°, 60° e

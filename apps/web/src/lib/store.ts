@@ -240,12 +240,43 @@ export async function readDraft(bodyId: string): Promise<Draft | null> {
 export async function clearDraft(bodyId: string): Promise<void> {
   try {
     await idbDelete(draftKey(bodyId))
+    await idbDelete(thumbKey(bodyId))
   } catch {
     // ignorado
   }
 }
 
-/** Miniatura do mapa para o atlas: a textura reduzida a `width` px. */
+/* ------------------------------------------------- previa do rascunho */
+
+const thumbKey = (bodyId: string) => 'thumb:' + bodyId
+
+export interface DraftThumb {
+  blob: Blob
+  savedAt: number
+}
+
+/**
+ * A previa do mapa como esta no rascunho, para o atlas mostrar a edicao em
+ * andamento antes do Salvar. Fica separada do rascunho para o atlas nao ler
+ * as camadas inteiras so para mostrar uma imagem.
+ */
+export async function saveDraftThumb(bodyId: string, blob: Blob): Promise<void> {
+  try {
+    await idbPut(thumbKey(bodyId), { blob, savedAt: Date.now() })
+  } catch {
+    // Sem IndexedDB, o atlas mostra a previa do servidor.
+  }
+}
+
+export async function readDraftThumb(bodyId: string): Promise<DraftThumb | null> {
+  try {
+    return (await idbGet<DraftThumb>(thumbKey(bodyId))) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Uma imagem reduzida a `width` px, em PNG (plano B da miniatura). */
 export function thumbnailOf(source: HTMLCanvasElement, width = 512): Promise<Blob | null> {
   const height = Math.max(1, Math.round((width * source.height) / source.width))
   const canvas = document.createElement('canvas')

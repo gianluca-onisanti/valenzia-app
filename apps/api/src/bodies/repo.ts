@@ -366,13 +366,11 @@ export async function createBody(db: Database, input: NewBody): Promise<BodyDocu
   const territoryLayer = input.territories?.length
     ? (await decodeLayerPng(territoryPng)).layer
     : undefined
-  const thumbnail = await renderThumbnail(
-    terrain,
-    input.width,
-    input.height,
-    input.materials,
-    territoryLayer ? { layer: territoryLayer, entities: input.territories ?? [] } : undefined,
-  )
+  const biomeLayer = input.biomes?.length ? (await decodeLayerPng(biomePng)).layer : undefined
+  const thumbnail = await renderThumbnail(terrain, input.width, input.height, input.materials, {
+    territory: territoryLayer ? { layer: territoryLayer, entities: input.territories ?? [] } : undefined,
+    biome: biomeLayer ? { layer: biomeLayer, areas: input.biomes ?? [] } : undefined,
+  })
 
   const id = await db.transaction(async (tx) => {
     if (input.parentId) await checkParent(tx, null, input.parentId)
@@ -585,8 +583,8 @@ export async function reprojectBody(
   }
 
   const thumbnail = await renderThumbnail(terrain, W, dstH, materialsOut, {
-    layer: territory,
-    entities: doc.territories,
+    territory: { layer: territory, entities: doc.territories },
+    biome: { layer: biome, areas: doc.biomes },
   })
   await db.transaction(async (tx) => {
     const updated = await tx
@@ -614,5 +612,23 @@ export async function reprojectBody(
     await upsertLayer(tx, id, 'biome', biomePng)
   })
   return getDocument(db, id)
+}
+
+/**
+ * Refaz a miniatura de um corpo a partir do que esta gravado (visao de
+ * biomas, com fronteiras). Nao mexe na revisao: so a imagem do atlas muda.
+ */
+export async function refreshThumbnail(db: Database, id: string): Promise<void> {
+  const doc = await getDocument(db, id)
+  const [terrain, territory, biome] = await Promise.all(
+    (['terrain', 'territory', 'biome'] as const).map(async (kind) =>
+      (await decodeLayerPng(await getLayer(db, id, kind))).layer,
+    ),
+  )
+  const thumbnail = await renderThumbnail(terrain, doc.width, doc.height, doc.materials, {
+    territory: { layer: territory, entities: doc.territories },
+    biome: { layer: biome, areas: doc.biomes },
+  })
+  await db.update(bodies).set({ thumbnail }).where(eq(bodies.id, id))
 }
 

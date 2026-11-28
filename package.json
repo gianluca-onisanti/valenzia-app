@@ -14,7 +14,8 @@
     "test": "node scripts/test.mjs",
     "db:generate": "npm run db:generate -w @valenzia/api",
     "db:migrate": "npm run db:migrate -w @valenzia/api",
-    "import:legacy": "npm run import:legacy -w @valenzia/api --"
+    "import:legacy": "npm run import:legacy -w @valenzia/api --",
+    "thumbnails": "npm run thumbnails -w @valenzia/api"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",
