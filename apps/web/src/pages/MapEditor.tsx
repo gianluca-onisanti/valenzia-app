@@ -214,7 +214,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
      * voltar do canvas com pixels trocados em um, e um pixel trocado aqui e um
      * pais inteiro inventado num ponto perdido do mapa.
      */
-    function sweep(current: World): string | null {
+    /** Limpa as camadas; diz o que achou e se algum pixel mudou de fato. */
+    function sweep(current: World): { note: string | null; changed: boolean } {
       const t = cleanLayer(
         layers.territory,
         base.width,
@@ -235,7 +236,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         const px = [...t.orphans.values(), ...b.orphans.values()].reduce((a, c) => a + c, 0)
         partes.push(orfas + ' area(s) pintada(s) sem ficha (' + px + ' px) -- recrie a entidade ou apague')
       }
-      return partes.length ? partes.join('. ') : null
+      return { note: partes.length ? partes.join('. ') : null, changed: sujeira > 0 }
     }
 
     async function load() {
@@ -264,7 +265,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             setConflict(!atual)
             setTerrainVersion((v) => v + 1)
             setPaletteVersion((v) => v + 1)
-            setStatus(sweep(restored) ?? 'Rascunho do navegador restaurado')
+            setStatus(sweep(restored).note ?? 'Rascunho do navegador restaurado')
             setLoading(false)
             return
           } catch (err) {
@@ -280,11 +281,11 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         }
       }
       if (cancelled) return
-      const note = sweep(world)
-      if (note) {
-        setStatus(note)
-        setDirty(true)
-      }
+      // So conta como alteracao o que mudou pixel. Um aviso (area pintada sem
+      // ficha) nao deixa o mapa "nao salvo": salvar nao resolveria nada.
+      const { note, changed } = sweep(world)
+      if (note) setStatus(note)
+      if (changed) setDirty(true)
       setLoading(false)
     }
     void load()
@@ -842,6 +843,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           },
           { terrain, territory, biome, thumbnail },
         )
+        // Um rascunho agendado antes do Salvar nao pode ser gravado depois
+        // dele: voltaria na proxima abertura como pendencia velha.
+        if (draftTimer.current) {
+          clearTimeout(draftTimer.current)
+          draftTimer.current = null
+        }
         setMeta(saved)
         setDirty(false)
         setConflict(false)
