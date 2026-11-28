@@ -76,6 +76,8 @@ const HISTORY_BUDGET = 120 * 1024 * 1024
 const GLOBE_TEXTURE_PIXELS = 4096 * 2048 * 2
 /** Largura da previa do atlas. */
 const THUMB_WIDTH = 512
+/** localStorage: a protecao de vizinhos fica como o usuario deixou. */
+const PROTECT_KEY = 'valenzia:nao-invadir'
 
 export function MapEditorPage() {
   const { bodyId = '' } = useParams()
@@ -154,6 +156,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   // Mover e o padrao: so navega, nao altera nada do mundo por acidente.
   const [tool, setTool] = useState<Tool>('move')
   const [brushSize, setBrushSize] = useState(12)
+  // Nao invadir vizinhos: lembrado neste navegador, porque e um jeito de
+  // trabalhar (desenhar o mapa do zero x mexer no meio de uma campanha).
+  const [protect, setProtect] = useState(() => localStorage.getItem(PROTECT_KEY) === '1')
+  useEffect(() => {
+    localStorage.setItem(PROTECT_KEY, protect ? '1' : '0')
+  }, [protect])
   /** O globo e so visualizacao: o editor continua montado por tras. */
   const [globe, setGlobe] = useState(false)
   /** Apagar e alvo de pintura: o laco e o balde e que dizem onde. */
@@ -945,6 +953,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.key === '2') setView((v) => ({ ...v, mode: 'biomas' }))
       if (event.key === '3') setView((v) => ({ ...v, mode: 'mista' }))
       if (event.key === 'e') setErasing((v) => !v)
+      if (event.key === 'p') setProtect((v) => !v)
       if (event.key === 'Delete' && selection?.kind === 'poi') deletePoi(selection.id)
     }
     window.addEventListener('keydown', onKey)
@@ -1122,6 +1131,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           activeSlot={activePaint.slot}
           allowed={stencil}
           brushSize={brushSize}
+          protect={protect}
           erasing={erasing}
           selection={selection}
           territoryStats={territoryStats}
@@ -1136,7 +1146,15 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           showGuides={showGuides}
         />
 
-        <ToolDock tool={tool} onTool={setTool} brushSize={brushSize} onBrushSize={setBrushSize} />
+        <ToolDock
+          tool={tool}
+          onTool={setTool}
+          brushSize={brushSize}
+          onBrushSize={setBrushSize}
+          protectLayer={activePaint.layer === 'terrain' ? null : activePaint.layer}
+          protect={protect}
+          onProtect={setProtect}
+        />
 
         {globe && (
           <GlobeView

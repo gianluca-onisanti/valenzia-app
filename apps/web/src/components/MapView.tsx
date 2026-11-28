@@ -97,6 +97,8 @@ interface MapViewProps {
   allowed: Stencil
   /** Raio do pincel, em pixels do mapa. */
   brushSize: number
+  /** Nao invadir: a tinta so pega no vazio ou no que ja e do slot armado. */
+  protect: boolean
   selection: Selection
   territoryStats: Map<number, SlotStats>
   onSelect: (selection: Selection) => void
@@ -137,6 +139,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     erasing,
     allowed,
     brushSize,
+    protect,
     selection,
     territoryStats,
     onSelect,
@@ -234,6 +237,8 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   const pintandoTerreno = paintLayer === 'terrain'
   const paintValue = erasing && !pintandoTerreno ? 0 : activeSlot
   const temTinta = pintandoTerreno || erasing || activeSlot !== 0
+  // No terreno todo pixel e de alguem: proteger ali nao faz sentido.
+  const keep = protect && !pintandoTerreno && activeSlot !== 0 ? activeSlot : null
 
   /* ----------------------------------------------------- textura composta */
   const repaint = useCallback(
@@ -665,7 +670,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       g.mode = 'paint'
       const point = toImage(event.clientX, event.clientY)
       const journal = new Journal()
-      const dirty = stampDisc(activeLayer, base, point.x, point.y, brushSize, paintValue, allowed, journal)
+      const dirty = stampDisc(activeLayer, base, point.x, point.y, brushSize, paintValue, allowed, journal, keep)
       if (dirty) repaint(dirty, pintandoTerreno)
       strokeRef.current = { journal, last: point, dirty }
       return
@@ -714,6 +719,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         paintValue,
         allowed,
         stroke.journal,
+        keep,
       )
       stroke.last = point
       if (dirty) {
@@ -766,6 +772,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           paintValue,
           allowed,
           journal,
+          keep,
         )
         if (dirty) {
           repaint(dirty, pintandoTerreno)
@@ -791,6 +798,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           paintValue,
           allowed,
           journal,
+          keep,
         )
         if (dirty) {
           repaint(dirty, pintandoTerreno)

@@ -34,6 +34,60 @@ function smallWorld() {
 
 const count = (layer: Uint16Array, value: number) => layer.filter((v) => v === value).length
 
+describe('nao invadir vizinhos', () => {
+  // Todo solido; o pais 5 ocupa as colunas 0..3, o resto esta vazio.
+  function landWithNeighbor() {
+    const base = createMapBase(8, 8)
+    base.terrain.fill(1)
+    syncPhases(base, [{ code: 1, name: 'Terra', phase: 'solid', color: '#00ff00' }])
+    const territory = new Uint16Array(64)
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 4; x++) territory[y * 8 + x] = 5
+    return { base, territory }
+  }
+  const all = [
+    { x: -1, y: -1 },
+    { x: 9, y: -1 },
+    { x: 9, y: 9 },
+    { x: -1, y: 9 },
+  ]
+
+  it('laco protegido por cima do vizinho so pinta o vazio', () => {
+    const { base, territory } = landWithNeighbor()
+    fillPolygon(territory, base, all, 9, PHASE_BIT.solid, undefined, 9)
+    expect(count(territory, 5)).toBe(32)
+    expect(count(territory, 9)).toBe(32)
+  })
+
+  it('sem protecao o laco come o vizinho, como antes', () => {
+    const { base, territory } = landWithNeighbor()
+    fillPolygon(territory, base, all, 9, PHASE_BIT.solid)
+    expect(count(territory, 9)).toBe(64)
+  })
+
+  it('pincel protegido nao entra no vizinho', () => {
+    const { base, territory } = landWithNeighbor()
+    stampDisc(territory, base, 4, 4, 3, 9, PHASE_BIT.solid, undefined, 9)
+    expect(count(territory, 5)).toBe(32)
+    expect(count(territory, 9)).toBeGreaterThan(0)
+  })
+
+  it('borracha protegida so apaga o proprio pais', () => {
+    const { base, territory } = landWithNeighbor()
+    for (let y = 0; y < 8; y++) territory[y * 8 + 4] = 9
+    fillPolygon(territory, base, all, 0, PHASE_BIT.solid, undefined, 9)
+    expect(count(territory, 9)).toBe(0)
+    expect(count(territory, 5)).toBe(32)
+  })
+
+  it('balde protegido clicado no vizinho nao faz nada', () => {
+    const { base, territory } = landWithNeighbor()
+    expect(bucketFill(territory, base, 1, 1, 9, PHASE_BIT.solid, undefined, 9)).toBeNull()
+    expect(bucketFill(territory, base, 6, 1, 9, PHASE_BIT.solid, undefined, 9)).not.toBeNull()
+    expect(count(territory, 5)).toBe(32)
+    expect(count(territory, 9)).toBe(32)
+  })
+})
+
 describe('estencil por fase', () => {
   it('balde de pais so pega no solido', () => {
     const base = smallWorld()

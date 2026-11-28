@@ -144,6 +144,15 @@ export class Journal {
 /* ------------------------------------------------------------- ferramentas */
 
 /**
+ * Protecao dos vizinhos. Com um slot aqui, a ferramenta so mexe em pixel
+ * vazio (0) ou que ja seja desse slot: o laco por cima de um pais vizinho
+ * para na fronteira dele em vez de come-lo, e a borracha so apaga o proprio.
+ * null = sem protecao (pinta por cima de tudo, como para criar um estado
+ * dentro de um reino).
+ */
+export type Keep = number | null
+
+/**
  * Carimba um disco de tinta, respeitando o estencil. Devolve a area que
  * mudou de verdade, ou null se nada mudou.
  */
@@ -156,6 +165,7 @@ export function stampDisc(
   value: number,
   allowed: Stencil,
   journal?: Journal,
+  keep: Keep = null,
 ): Rect | null {
   const { width, height, terrain, phaseBit } = base
   const x0 = Math.max(0, Math.floor(cx - radius))
@@ -174,6 +184,7 @@ export function stampDisc(
       const i = row + x
       if (target[i] === value) continue
       if (allowed !== null && (phaseBit[terrain[i]] & allowed) === 0) continue
+      if (keep !== null && target[i] !== 0 && target[i] !== keep) continue
       journal?.record(i, target[i])
       target[i] = value
       if (!dirty) dirty = rectOf(x, y, x, y)
@@ -203,6 +214,7 @@ export function stampStroke(
   value: number,
   allowed: Stencil,
   journal?: Journal,
+  keep: Keep = null,
 ): Rect | null {
   const dist = Math.hypot(toX - fromX, toY - fromY)
   const steps = Math.max(1, Math.ceil(dist / Math.max(1, radius * 0.4)))
@@ -220,6 +232,7 @@ export function stampStroke(
         value,
         allowed,
         journal,
+        keep,
       ),
     )
   }
@@ -242,6 +255,7 @@ export function bucketFill(
   value: number,
   allowed: Stencil,
   journal?: Journal,
+  keep: Keep = null,
 ): Rect | null {
   const { width, height, terrain, phaseBit } = base
   const total = width * height
@@ -254,6 +268,9 @@ export function bucketFill(
   if (!ok(start)) return null
   const from = target[start]
   if (from === value) return null
+  // Protegido: clicar dentro de outro pais nao o repinta. Como o balde so
+  // anda por pixels iguais ao do clique, o resto ja nao invade ninguem.
+  if (keep !== null && from !== 0 && from !== keep) return null
 
   if (!scratchQueue || scratchQueue.length < total) {
     scratchQueue = new Int32Array(total)
@@ -323,6 +340,7 @@ export function fillPolygon(
   value: number,
   allowed: Stencil,
   journal?: Journal,
+  keep: Keep = null,
 ): Rect | null {
   const { width, height, terrain, phaseBit } = base
   if (points.length < 3) return null
@@ -426,6 +444,7 @@ export function fillPolygon(
       const i = gy * width + gx
       if (target[i] === value) continue
       if (allowed !== null && (phaseBit[terrain[i]] & allowed) === 0) continue
+      if (keep !== null && target[i] !== 0 && target[i] !== keep) continue
       journal?.record(i, target[i])
       target[i] = value
       if (!dirty) dirty = rectOf(gx, gy, gx, gy)

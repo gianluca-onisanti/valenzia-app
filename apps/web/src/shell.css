@@ -672,6 +672,41 @@ a.sector:hover {
   width: 120px;
 }
 
+/* Sobrepor x nao invadir: um segmentado no mesmo estilo de pilula. */
+.dock-protect {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  padding: 3px 8px 3px 3px;
+}
+
+.dock-protect button {
+  background: none;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dock-protect button:hover {
+  color: var(--text);
+}
+
+.dock-protect button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.dock-protect kbd {
+  margin-left: 4px;
+}
+
 a.chip {
   color: var(--text);
   text-decoration: none;

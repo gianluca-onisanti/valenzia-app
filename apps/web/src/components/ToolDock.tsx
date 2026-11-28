@@ -7,7 +7,14 @@ interface ToolDockProps {
   onTool: (tool: Tool) => void
   brushSize: number
   onBrushSize: (size: number) => void
+  /** Camada armada, se a protecao vale para ela (no terreno, nao). */
+  protectLayer: 'territory' | 'biome' | null
+  protect: boolean
+  onProtect: (on: boolean) => void
 }
+
+/** Ferramentas que pintam area: e nelas que a protecao faz diferenca. */
+const PAINTING: Tool[] = ['lasso', 'brush', 'bucket']
 
 export const BRUSH_MIN = 1
 export const BRUSH_MAX = 160
@@ -17,7 +24,15 @@ export const BRUSH_MAX = 160
  * sempre a ferramenta em uso; clicar abre a lista para cima. Com o pincel, o
  * tamanho aparece logo acima.
  */
-export function ToolDock({ tool, onTool, brushSize, onBrushSize }: ToolDockProps) {
+export function ToolDock({
+  tool,
+  onTool,
+  brushSize,
+  onBrushSize,
+  protectLayer,
+  protect,
+  onProtect,
+}: ToolDockProps) {
   const [open, setOpen] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
   const current = TOOL_BY_ID.get(tool) ?? TOOLS[0]
@@ -62,6 +77,43 @@ export function ToolDock({ tool, onTool, brushSize, onBrushSize }: ToolDockProps
               <kbd>{t.shortcut}</kbd>
             </button>
           ))}
+        </div>
+      )}
+
+      {!open && protectLayer && PAINTING.includes(tool) && (
+        <div
+          className="dock-protect"
+          role="radiogroup"
+          aria-label="Ao passar por cima de vizinhos"
+          title="Ao passar por cima de outro territorio (P alterna)"
+        >
+          <button
+            role="radio"
+            aria-checked={!protect}
+            className={!protect ? 'active' : ''}
+            onClick={() => onProtect(false)}
+            title={
+              protectLayer === 'territory'
+                ? 'Pinta por cima de tudo: bom para criar um estado dentro de um pais'
+                : 'Pinta por cima de qualquer bioma'
+            }
+          >
+            Sobrepor
+          </button>
+          <button
+            role="radio"
+            aria-checked={protect}
+            className={protect ? 'active' : ''}
+            onClick={() => onProtect(true)}
+            title={
+              protectLayer === 'territory'
+                ? 'So pinta onde nao ha pais: a tinta para na fronteira do vizinho'
+                : 'So pinta onde nao ha bioma: a tinta para na borda do vizinho'
+            }
+          >
+            {protectLayer === 'territory' ? 'Nao invadir paises' : 'Nao invadir biomas'}
+          </button>
+          <kbd>P</kbd>
         </div>
       )}
 
