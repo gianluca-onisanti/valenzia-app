@@ -383,6 +383,7 @@ export function GlobeView(props: GlobeViewProps) {
     }
     const lines = makeLines()
     if (!lines && retry < MAX_RETRIES) setPending(true)
+    dirtyRef.current = true
     linesRef.current = lines && {
       coast: toSphere(lines.coast, base.width, base.height),
       borders: lines.borders.map((b) => ({
@@ -444,6 +445,7 @@ export function GlobeView(props: GlobeViewProps) {
     )
     ctx.putImageData(image, 0, 0)
     focusRef.current = canvas
+    dirtyRef.current = true
   }, [texture, sphere, rotation, size, radius, spinning, focusRoll, paintTick])
 
   /* ---------------------------------------------------- a cena, a cada quadro */
@@ -475,6 +477,13 @@ export function GlobeView(props: GlobeViewProps) {
   }
   const live = useRef(liveNow)
   live.current = liveNow
+  /**
+   * Editando, o ceu para (as luas nao orbitam) e a cena so e redesenhada
+   * quando algo muda: giro, zoom, pincel, laco, tinta, linhas. Cada
+   * renderizacao e cada mudanca nos refs da cena marcam isto.
+   */
+  const dirtyRef = useRef(true)
+  dirtyRef.current = true
   /** Onde o mouse esta na esfera (lon, lat), para desenhar o pincel. */
   const cursorRef = useRef<[number, number] | null>(null)
   /**
@@ -494,7 +503,9 @@ export function GlobeView(props: GlobeViewProps) {
 
   useEffect(() => {
     let raf = 0
-    const start = performance.now()
+    /** O relogio das orbitas: so anda fora da edicao. */
+    let clock = 0
+    let last = performance.now()
 
     /** Teto da esfera de um vizinho: maior que isso, a imagem e esticada. */
     const SPRITE_MAX = 420
@@ -542,6 +553,13 @@ export function GlobeView(props: GlobeViewProps) {
 
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw)
+      const dt = now - last
+      last = now
+      // Vista de uma lua, o ceu anda 5x mais devagar: o planeta enorme nao
+      // sai de quadro em poucos segundos. As posicoes sao as mesmas.
+      if (!live.current.editing) clock += dt * (live.current.focusMember?.orbit ? 0.2 : 1)
+      else if (!dirtyRef.current) return
+      dirtyRef.current = false
       const canvas = canvasRef.current
       const focus = focusRef.current
       if (!canvas || !focus) return
@@ -568,9 +586,7 @@ export function GlobeView(props: GlobeViewProps) {
       const cy = sp.cy * dpr
       const r = sp.r * dpr
       const sinLat = Math.sin(rot.lat)
-      // Vista de uma lua, o ceu anda 5x mais devagar: o planeta enorme nao
-      // sai de quadro em poucos segundos. As posicoes sao as mesmas.
-      const t = (now - start) * (fm?.orbit ? 0.2 : 1)
+      const t = clock
       const cam = camLonRef.current
       const cos = Math.cos(cam)
       const sin = Math.sin(cam)
@@ -827,12 +843,18 @@ export function GlobeView(props: GlobeViewProps) {
   }
 
   const onPointerMove = (event: React.PointerEvent) => {
-    if (props.editing) cursorRef.current = lonLatAt(event)
+    if (props.editing) {
+      cursorRef.current = lonLatAt(event)
+      dirtyRef.current = true
+    }
     const lasso = lassoRef.current
     if (lasso) {
       const p = stagePoint(event)
       const last = lasso[lasso.length - 1]
-      if (Math.hypot(p.x - last.x, p.y - last.y) >= 2) lasso.push(p)
+      if (Math.hypot(p.x - last.x, p.y - last.y) >= 2) {
+        lasso.push(p)
+        dirtyRef.current = true
+      }
       return
     }
     const stroke = strokeRef.current
@@ -891,6 +913,7 @@ export function GlobeView(props: GlobeViewProps) {
     const lasso = lassoRef.current
     if (lasso) {
       lassoRef.current = null
+      dirtyRef.current = true
       // A volta vira mascara na tela; cada pixel do mapa e projetado com a
       // rotacao de agora e testado contra ela (ver fillScreenMask).
       const mask = lasso.length >= 3 ? lassoMask(lasso, size.w, size.h) : null
@@ -1014,6 +1037,7 @@ export function GlobeView(props: GlobeViewProps) {
         }}
         onPointerLeave={() => {
           cursorRef.current = null
+          dirtyRef.current = true
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
