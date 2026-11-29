@@ -1,4 +1,5 @@
 import { rectOf, type Journal, type Keep, type MapBase, type Stencil } from './layers'
+import { basis, type Rotation, type Sphere } from './globe'
 import type { Rect } from '../types'
 
 /**
@@ -159,4 +160,87 @@ export function stampSphericalStroke(
     dirty = unionInto(dirty, stampSphericalDisc(ink, lon, lat, rho))
   }
   return dirty
+}
+
+/** Uma mascara na tela: 1 byte por pixel, nao-zero = dentro. */
+export interface ScreenMask {
+  data: Uint8Array
+  width: number
+  height: number
+}
+
+/**
+ * Laco na esfera. O traco e desenhado na tela, entao o "dentro" e decidido
+ * na tela: a volta vira uma mascara (quem chama a rasteriza com a regra
+ * nonzero, a mesma do canvas), e cada pixel do mapa e projetado com a
+ * rotacao de agora e testado contra ela. So a face visivel conta. O que se
+ * ve dentro do laco e exatamente o que pinta -- com o polo dentro, a calota
+ * inteira; perto da borda do disco, o chao comprimido que aparece ali.
+ */
+export function fillScreenMask(
+  ink: Ink,
+  mask: ScreenMask,
+  sphere: Sphere,
+  rot: Rotation,
+  roll = 0,
+): Rect | null {
+  const { width, height } = ink.base
+  const b = basis(rot)
+  const cr = Math.cos(roll)
+  const sr = Math.sin(roll)
+  const { cx, cy, r } = sphere
+  const mw = mask.width
+  const mh = mask.height
+  const md = mask.data
+  const cosLon = new Float64Array(width)
+  const sinLon = new Float64Array(width)
+  for (let x = 0; x < width; x++) {
+    const lon = ((x + 0.5) / width) * Math.PI * 2 - Math.PI
+    cosLon[x] = Math.cos(lon)
+    sinLon[x] = Math.sin(lon)
+  }
+  const dirty = new Dirty()
+  for (let y = 0; y < height; y++) {
+    const lat = rowLat(y, height)
+    const cl = Math.cos(lat)
+    const wy = Math.sin(lat)
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      const wx = cl * cosLon[x]
+      const wz = cl * sinLon[x]
+      if (wx * b.fx + wy * b.fy + wz * b.fz <= 0) continue
+      const bx = (wx * b.rx + wz * b.rz) * r
+      const by = -(wx * b.ux + wy * b.uy + wz * b.uz) * r
+      const sx = Math.floor(cx + bx * cr - by * sr)
+      const sy = Math.floor(cy + bx * sr + by * cr)
+      if (sx < 0 || sy < 0 || sx >= mw || sy >= mh || md[sy * mw + sx] === 0) continue
+      put(ink, row + x, x, y, dirty)
+    }
+  }
+  return dirty.rect
+}
+
+/** Rasteriza uma volta (pontos de tela) numa mascara, regra nonzero. */
+export function lassoMask(points: { x: number; y: number }[], width: number, height: number): ScreenMask | null {
+  const w = Math.max(1, Math.ceil(width))
+  const h = Math.max(1, Math.ceil(height))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx || points.length < 3) return null
+  ctx.beginPath()
+  ctx.moveTo(points[0].x, points[0].y)
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y)
+  ctx.closePath()
+  ctx.fillStyle = '#fff'
+  ctx.fill('nonzero')
+  // A propria linha tambem conta: um laco fino nao some.
+  ctx.lineWidth = 1
+  ctx.strokeStyle = '#fff'
+  ctx.stroke()
+  const rgba = ctx.getImageData(0, 0, w, h).data
+  const data = new Uint8Array(w * h)
+  for (let i = 0; i < data.length; i++) data[i] = rgba[i * 4 + 3] > 127 ? 1 : 0
+  return { data, width: w, height: h }
 }

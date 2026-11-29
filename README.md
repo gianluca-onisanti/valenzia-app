@@ -303,8 +303,11 @@ giram o globo, e a roda do mouse aproxima.
   cobre no equador do mapa plano. O contorno dele aparece projetado na
   esfera, e perto da borda vira elipse. O traço segue o grande círculo, o
   caminho que a mão fez na esfera. Perto do polo, uma pincelada reta no globo
-  vira no plano uma faixa larga e curva. É assim que se desenha uma calota
-  polar.
+  vira no plano uma faixa larga e curva.
+- **Laço** (`L`): a volta é desenhada na tela, e pinta exatamente o chão que
+  aparece dentro dela, só na face visível. Visto de cima do polo, um laço
+  redondo em volta dele vira a calota polar inteira: no plano, uma faixa de
+  ponta a ponta no topo do mapa.
 - **Apagar** (`E`), **Sobrepor / Preservar** (`P`), o estêncil por fase e o
   `Ctrl+Z` funcionam igual ao plano. O globo pinta nos mesmos arrays do
   editor, com o mesmo diário de desfazer, então rascunho, medidas e Salvar

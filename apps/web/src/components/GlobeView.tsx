@@ -12,7 +12,12 @@ import {
   type Texture,
   unproject,
 } from '../lib/globe'
-import { stampSphericalDisc, stampSphericalStroke } from '../lib/spherePaint'
+import {
+  fillScreenMask,
+  lassoMask,
+  stampSphericalDisc,
+  stampSphericalStroke,
+} from '../lib/spherePaint'
 import type { PaintSession } from './MapView'
 import { drawRingHalf, ringStops, type RingStop } from '../lib/rings'
 import { strokeOnSphere, toSphere, type SpherePolyline } from '../lib/globeLines'
@@ -61,7 +66,7 @@ interface GlobeViewProps {
 }
 
 /** Ferramentas que pintam no globo; as outras so giram. */
-const PAINT_TOOLS: Tool[] = ['brush']
+const PAINT_TOOLS: Tool[] = ['brush', 'lasso']
 
 /** Os contornos do mapa plano que o globo risca por cima da pele. */
 export interface GlobeLines {
@@ -664,6 +669,26 @@ export function GlobeView(props: GlobeViewProps) {
         ctx.restore()
       }
 
+      // Laco em andamento, na tela, ja mostrando a volta que vai fechar.
+      const lasso = lassoRef.current
+      if (lasso && lasso.length > 1) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(lasso[0].x * dpr, lasso[0].y * dpr)
+        for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x * dpr, lasso[i].y * dpr)
+        ctx.closePath()
+        ctx.fillStyle = 'rgba(255,211,122,0.25)'
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(0,0,0,0.65)'
+        ctx.lineWidth = 3 * dpr
+        ctx.stroke()
+        ctx.setLineDash([7 * dpr, 5 * dpr])
+        ctx.strokeStyle = '#ffe9b0'
+        ctx.lineWidth = 1.5 * dpr
+        ctx.stroke()
+        ctx.restore()
+      }
+
       // Os nomes acompanham os corpos; quem esta escondido atras do foco some.
       for (const p of placed) {
         const label = labelsRef.current.get(p.c.body.id)
@@ -733,6 +758,13 @@ export function GlobeView(props: GlobeViewProps) {
   }, [props.editing])
 
   const strokeRef = useRef<{ session: PaintSession; last: [number, number] | null } | null>(null)
+  /** Laco em andamento, em pixels do palco (CSS). */
+  const lassoRef = useRef<{ x: number; y: number }[] | null>(null)
+
+  const stagePoint = (event: React.PointerEvent) => {
+    const rect = hostRef.current?.getBoundingClientRect()
+    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) }
+  }
 
   /** Tela -> (lon, lat) na esfera, ou null fora dela. */
   const lonLatAt = (event: React.PointerEvent): [number, number] | null => {
@@ -746,6 +778,10 @@ export function GlobeView(props: GlobeViewProps) {
   const onPointerDown = (event: React.PointerEvent) => {
     ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
     setSpinning(false)
+    if (paints && event.button === 0 && !spaceRef.current && props.tool === 'lasso') {
+      lassoRef.current = [stagePoint(event)]
+      return
+    }
     if (paints && event.button === 0 && !spaceRef.current) {
       const session = props.beginStroke()
       if (session) {
@@ -763,6 +799,13 @@ export function GlobeView(props: GlobeViewProps) {
 
   const onPointerMove = (event: React.PointerEvent) => {
     if (props.editing) cursorRef.current = lonLatAt(event)
+    const lasso = lassoRef.current
+    if (lasso) {
+      const p = stagePoint(event)
+      const last = lasso[lasso.length - 1]
+      if (Math.hypot(p.x - last.x, p.y - last.y) >= 2) lasso.push(p)
+      return
+    }
     const stroke = strokeRef.current
     if (stroke) {
       const at = lonLatAt(event)
@@ -800,6 +843,20 @@ export function GlobeView(props: GlobeViewProps) {
   }
 
   const onPointerUp = () => {
+    const lasso = lassoRef.current
+    if (lasso) {
+      lassoRef.current = null
+      // A volta vira mascara na tela; cada pixel do mapa e projetado com a
+      // rotacao de agora e testado contra ela (ver fillScreenMask).
+      const mask = lasso.length >= 3 ? lassoMask(lasso, size.w, size.h) : null
+      const session = mask ? props.beginStroke() : null
+      if (mask && session) {
+        linesStaleRef.current = props.version
+        session.apply((ink) => fillScreenMask(ink, mask, sphere, rotation, focusRoll))
+        session.end()
+      }
+      return
+    }
     const stroke = strokeRef.current
     if (stroke) {
       strokeRef.current = null
