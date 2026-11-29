@@ -34,6 +34,44 @@ function smallWorld() {
 
 const count = (layer: Uint16Array, value: number) => layer.filter((v) => v === value).length
 
+describe('balde num planeta', () => {
+  function solid(width: number, height: number) {
+    const base = createMapBase(width, height)
+    base.terrain.fill(1)
+    syncPhases(base, [{ code: 1, name: 'Terra', phase: 'solid', color: '#00ff00' }])
+    return base
+  }
+
+  it('da a volta no antimeridiano', () => {
+    const base = solid(8, 4)
+    const territory = new Uint16Array(32).fill(5)
+    // So as colunas das pontas estao vazias: no planeta, sao vizinhas.
+    for (let y = 0; y < 4; y++) {
+      territory[y * 8] = 0
+      territory[y * 8 + 7] = 0
+    }
+    const dirty = bucketFill(territory, base, 0, 1, 9, PHASE_BIT.solid)
+    expect(count(territory, 9)).toBe(8)
+    expect(dirty).toEqual(rectOf(0, 0, 7, 3))
+  })
+
+  it('passa por cima do polo', () => {
+    const base = solid(8, 4)
+    const territory = new Uint16Array(32).fill(5)
+    // Dois pixels da linha de cima, em longitudes opostas (x e x + W/2).
+    territory[1] = 0
+    territory[5] = 0
+    // E dois da linha de baixo.
+    territory[3 * 8 + 2] = 0
+    territory[3 * 8 + 6] = 0
+    bucketFill(territory, base, 1, 0, 9, PHASE_BIT.solid)
+    expect(territory[5]).toBe(9)
+    expect(territory[3 * 8 + 2]).toBe(0)
+    bucketFill(territory, base, 6, 3, 9, PHASE_BIT.solid)
+    expect(territory[3 * 8 + 2]).toBe(9)
+  })
+})
+
 describe('nao invadir vizinhos', () => {
   // Todo solido; o pais 5 ocupa as colunas 0..3, o resto esta vazio.
   function landWithNeighbor() {

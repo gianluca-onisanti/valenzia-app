@@ -1020,6 +1020,10 @@ code {
   cursor: crosshair;
 }
 
+.globe-stage--bucket {
+  cursor: cell;
+}
+
 /* A doca por cima do globo, acima do rodape dele. */
 .dock--raised {
   bottom: 48px;

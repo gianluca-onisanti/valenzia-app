@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BodyMeta, BodySummary, RingSpec } from '@valenzia/shared'
 import type { Poi, Rect, Tool, World } from '../types'
-import type { MapBase } from '../lib/layers'
+import { bucketFill, type MapBase } from '../lib/layers'
 import {
   clampLat,
   lonLatOf,
@@ -65,7 +65,7 @@ interface GlobeViewProps {
   rasterKey: string
 }
 
-/** Ferramentas que pintam no globo; as outras so giram. */
+/** Ferramentas que pintam arrastando; o balde pinta no clique, e o resto gira. */
 const PAINT_TOOLS: Tool[] = ['brush', 'lasso']
 
 /** Os contornos do mapa plano que o globo risca por cima da pele. */
@@ -842,7 +842,23 @@ export function GlobeView(props: GlobeViewProps) {
     }))
   }
 
-  const onPointerUp = () => {
+  const onPointerUp = (event: React.PointerEvent) => {
+    // Balde: um clique sem arrastar enche a regiao debaixo do mouse -- que,
+    // no planeta, da a volta no antimeridiano e passa pelos polos.
+    const click = draggingRef.current
+    if (click && !click.moved && props.editing && props.tool === 'bucket' && event.button === 0) {
+      const at = lonLatAt(event)
+      const session = at ? props.beginStroke() : null
+      if (at && session) {
+        const x = ((at[0] + Math.PI) / (Math.PI * 2)) * base.width
+        const y = ((Math.PI / 2 - at[1]) / Math.PI) * base.height
+        linesStaleRef.current = props.version
+        session.apply((ink) =>
+          bucketFill(ink.target, ink.base, x, y, ink.value, ink.allowed, ink.journal, ink.keep),
+        )
+        session.end()
+      }
+    }
     const lasso = lassoRef.current
     if (lasso) {
       lassoRef.current = null
@@ -965,7 +981,11 @@ export function GlobeView(props: GlobeViewProps) {
       </div>
 
       <div
-        className={'globe-stage' + (paints ? ' globe-stage--paint' : '')}
+        className={
+          'globe-stage' +
+          (paints ? ' globe-stage--paint' : '') +
+          (props.editing && props.tool === 'bucket' ? ' globe-stage--bucket' : '')
+        }
         ref={hostRef}
         onContextMenu={(e) => {
           if (props.editing) e.preventDefault()

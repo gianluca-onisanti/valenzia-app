@@ -1,5 +1,14 @@
 # Estudo: editar direto no globo
 
+> **Status: implementado.** Pincel e borracha, laço e balde, com prévia ao
+> vivo e o painel lateral à vista (botão **Editar** na barra do globo). O
+> código está em `apps/web/src/lib/spherePaint.ts`, em `GlobeView` e no
+> `beginStroke`/`onRepaint` do `MapView`. Uma diferença em relação ao
+> plano abaixo: o laço aceita toda a face visível (`nz > 0`), e não só
+> `nz > 0,15`, porque a máscara na tela já pinta exatamente o que se vê. O
+> pincel tem o tamanho de chão do pincel plano no equador, em vez de um
+> tamanho fixo na tela. O texto abaixo é o estudo original.
+
 Hoje o globo só serve para ver. A pintura acontece no mapa plano, que é equirretangular: perto dos polos o desenho é espremido na horizontal (1/cos da latitude) quando vai para a esfera. Por isso é difícil desenhar uma calota polar ou uma ilha perto do polo e prever como ela vai ficar.
 
 Este documento avalia se dá para pintar direto na esfera, o que já existe para isso e o que falta.

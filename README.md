@@ -153,7 +153,9 @@ No botão flutuante do canto inferior esquerdo (atalhos entre parênteses):
 - **Mover** (`M`): o padrão. Só arrasta o mapa.
 - **Selecionar** (`V`): o clique abre a ficha do que estiver embaixo.
 - **Balde** (`G`): preenche a região contígua inteira num clique. É assim
-  que uma ilha vira um país de uma vez.
+  que uma ilha vira um país de uma vez. O mapa é um planeta: a borda
+  esquerda encosta na direita, e a linha de cima (e a de baixo) passa pelo
+  polo, então um oceano cortado pela emenda enche de uma vez.
 - **Laço** (`L`): desenhe uma volta e solte. O miolo é pintado.
 - **Pincel** (`B`): pinta à mão livre. `[` e `]` mudam o tamanho, e o
   controle também aparece acima do botão.
@@ -308,6 +310,8 @@ giram o globo, e a roda do mouse aproxima.
   aparece dentro dela, só na face visível. Visto de cima do polo, um laço
   redondo em volta dele vira a calota polar inteira: no plano, uma faixa de
   ponta a ponta no topo do mapa.
+- **Balde** (`G`): um clique sem arrastar enche a região debaixo do mouse,
+  dando a volta no antimeridiano e pelos polos, como no plano.
 - **Apagar** (`E`), **Sobrepor / Preservar** (`P`), o estêncil por fase e o
   `Ctrl+Z` funcionam igual ao plano. O globo pinta nos mesmos arrays do
   editor, com o mesmo diário de desfazer, então rascunho, medidas e Salvar

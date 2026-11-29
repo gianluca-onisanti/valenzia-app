@@ -246,6 +246,11 @@ let scratchQueue: Int32Array | null = null
  * tenham o mesmo valor atual, sem sair da fase permitida. Clicar em terra
  * livre pinta a massa inteira; clicar dentro de um pais ja pintado repinta
  * aquele pais.
+ *
+ * O mapa e um planeta: a borda esquerda encosta na direita (o
+ * antimeridiano), e a linha de cima inteira e o polo norte -- o pixel x da
+ * primeira linha e vizinho, por cima do polo, do pixel x + W/2 (o mesmo vale
+ * embaixo). Um oceano ou continente cortado pela emenda enche de uma vez.
  */
 export function bucketFill(
   target: Uint16Array,
@@ -292,28 +297,25 @@ export function bucketFill(
     if (cy < dirty.y0) dirty.y0 = cy
     if (cy > dirty.y1) dirty.y1 = cy
 
-    if (cx > 0 && target[p - 1] === from && ok(p - 1)) {
-      journal?.record(p - 1, from)
-      target[p - 1] = value
-      queue[tail++] = p - 1
-    }
-    if (cx < width - 1 && target[p + 1] === from && ok(p + 1)) {
-      journal?.record(p + 1, from)
-      target[p + 1] = value
-      queue[tail++] = p + 1
-    }
-    if (cy > 0 && target[p - width] === from && ok(p - width)) {
-      journal?.record(p - width, from)
-      target[p - width] = value
-      queue[tail++] = p - width
-    }
-    if (cy < height - 1 && target[p + width] === from && ok(p + width)) {
-      journal?.record(p + width, from)
-      target[p + width] = value
-      queue[tail++] = p + width
-    }
+    // Esquerda e direita dao a volta; em cima e embaixo, passam pelo polo.
+    const left = cx > 0 ? p - 1 : p + width - 1
+    const right = cx < width - 1 ? p + 1 : p - width + 1
+    const opposite = (cx + (width >> 1)) % width
+    const up = cy > 0 ? p - width : opposite
+    const down = cy < height - 1 ? p + width : (height - 1) * width + opposite
+    visit(left)
+    visit(right)
+    visit(up)
+    visit(down)
   }
   return dirty
+
+  function visit(q: number) {
+    if (target[q] !== from || !ok(q)) return
+    journal?.record(q, from)
+    target[q] = value
+    queue[tail++] = q
+  }
 }
 
 /**
