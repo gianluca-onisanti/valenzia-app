@@ -435,11 +435,10 @@ kbd {
 }
 
 .poi {
+  /* So o alfinete conta para o centro: ele cai exatamente no ponto, com ou
+     sem o nome (que fica pendurado ao lado, fora da conta). */
   position: absolute;
   transform: translate(-50%, -50%);
-  display: flex;
-  align-items: center;
-  gap: 5px;
   pointer-events: auto;
   cursor: pointer;
   white-space: nowrap;
@@ -473,6 +472,10 @@ kbd {
 }
 
 .poi-name {
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
   font-size: 11.5px;
   font-weight: 600;
   color: #16202a;
@@ -922,11 +925,10 @@ code {
 }
 
 .iso-poi {
+  /* A bolinha e a ancora; o nome fica ao lado, fora do centro. */
   position: absolute;
   transform: translate(-50%, -50%);
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   padding: 0;
   background: none;
   border: none;
@@ -935,6 +937,7 @@ code {
 }
 
 .iso-poi-dot {
+  display: block;
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -944,6 +947,10 @@ code {
 }
 
 .iso-poi-name {
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
   font-size: 11.5px;
   color: #fff;
   text-shadow:
