@@ -4,6 +4,8 @@ import {
   Journal,
   bucketFill,
   cleanLayer,
+  rollColumns,
+  seamShift,
   createMapBase,
   fillPolygon,
   measurePhases,
@@ -34,6 +36,34 @@ function smallWorld() {
 }
 
 const count = (layer: Uint16Array, value: number) => layer.filter((v) => v === value).length
+
+describe('recorte na emenda', () => {
+  /** Linha de 20 colunas com o slot 5 nas colunas dadas. */
+  const strip = (cols: number[]) => {
+    const layer = new Uint16Array(20 * 2)
+    for (const x of cols) {
+      layer[x] = 5
+      layer[20 + x] = 5
+    }
+    return layer
+  }
+
+  it('pais que passa pela emenda e mostrado junto, leste antes do oeste', () => {
+    // Colunas 0-2 (pedaco oeste) e 17-19 (pedaco leste): no planeta, vizinhos.
+    const layer = strip([0, 1, 2, 17, 18, 19])
+    const shift = seamShift(layer, 20, 2, 5)
+    expect(shift).toBe(17)
+    const rolled = rollColumns(layer, 20, shift)
+    // O leste (17-19) vira 0-2 e o oeste (0-2) vira 3-5: seis colunas juntas.
+    expect([...rolled.subarray(0, 8)]).toEqual([5, 5, 5, 5, 5, 5, 0, 0])
+  })
+
+  it('pais comum, ou espalhado pelo mundo, fica como no mapa', () => {
+    expect(seamShift(strip([8, 9, 10]), 20, 2, 5)).toBe(0)
+    // Imperio: pedacos espalhados, sem vao que encurte o desenho.
+    expect(seamShift(strip([0, 5, 10, 15, 19]), 20, 2, 5)).toBe(0)
+  })
+})
 
 describe('faxina ao abrir', () => {
   it('conserta so valores invalidos e deixa a tinta pequena de quem existe', () => {

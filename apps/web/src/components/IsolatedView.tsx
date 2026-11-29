@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatKm2 } from '@valenzia/shared'
 import type { BiomeArea, Material, Poi, Territory } from '../types'
-import type { MapBase, ViewMode, ViewOptions } from '../lib/layers'
+import { rollColumns, seamShift, type MapBase, type ViewMode, type ViewOptions } from '../lib/layers'
 import { traceLayer } from '../lib/trace'
 import { drawScene, sceneToSvg, toShape, type Scene } from '../lib/vectorPaint'
 import { BIOMES } from '../lib/biomes'
@@ -53,24 +53,56 @@ export function IsolatedView(props: IsolatedViewProps) {
 
   const view: ViewOptions = { mode, showBorders: props.view.showBorders }
 
+  /**
+   * O planeta "girado" para o territorio aparecer junto: um pais que passa
+   * pela emenda lateral (metade colada na esquerda, metade na direita) e
+   * mostrado como se o mapa comecasse no maior vao vazio entre os pedacos
+   * dele -- o leste antes do oeste. Sem vao que valha a pena, shift e 0 e
+   * tudo segue como no mapa. Ver seamShift.
+   */
+  const rolled = useMemo(() => {
+    const shift = seamShift(props.territory, base.width, base.height, entity.slot)
+    let ground = props.ground
+    if (shift && ground) {
+      const canvas = document.createElement('canvas')
+      canvas.width = base.width
+      canvas.height = base.height
+      const ctx = canvas.getContext('2d')
+      if (ctx) {
+        ctx.drawImage(ground, -shift, 0)
+        ctx.drawImage(ground, base.width - shift, 0)
+        ground = canvas
+      }
+    }
+    return {
+      shift,
+      territory: rollColumns(props.territory, base.width, shift),
+      biome: rollColumns(props.biome, base.width, shift),
+      ground,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entity.slot, base.width, base.height])
+  /** Onde um ponto do mapa cai no planeta girado. */
+  const rollX = (x: number) => (rolled.shift ? (x - rolled.shift + base.width) % base.width : x)
+
   // Contorna as camadas uma vez, na abertura: a pintura nao muda com o modal
   // aberto, entao nao ha por que refazer isso a cada troca de visao.
   const scene: Scene | null = useMemo(() => {
     const shape = (() => {
-      const loops = traceLayer(props.territory, base.width, base.height).get(entity.slot)
+      const loops = traceLayer(rolled.territory, base.width, base.height).get(entity.slot)
       return loops ? toShape(loops) : null
     })()
     if (!shape) return null
     const biomes = []
-    for (const [slot, loops] of traceLayer(props.biome, base.width, base.height)) {
+    for (const [slot, loops] of traceLayer(rolled.biome, base.width, base.height)) {
       const found = props.biomes.find((b) => b.slot === slot)
       const s = toShape(loops)
       if (found && s) biomes.push({ entity: found, shape: s })
     }
     // O recorte ja tem o proprio contorno; a linha da costa seria redundante.
-    return { solid: null, terrain: props.ground, territories: [{ entity, shape }], biomes }
+    return { solid: null, terrain: rolled.ground, territories: [{ entity, shape }], biomes }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entity.slot, base.width, base.height])
+  }, [rolled, base.width, base.height])
 
   const bounds = scene?.territories[0].shape.bounds ?? [0, 0, 1, 1]
   const width = Math.max(1, bounds[2] - bounds[0])
@@ -125,9 +157,9 @@ export function IsolatedView(props: IsolatedViewProps) {
     for (let y = y0; y <= y1; y++) {
       const row = y * base.width
       for (let x = x0; x <= x1; x++) {
-        if (props.territory[row + x] !== entity.slot) continue
+        if (rolled.territory[row + x] !== entity.slot) continue
         total++
-        const bio = props.biome[row + x]
+        const bio = rolled.biome[row + x]
         if (bio !== 0) areas.set(bio, (areas.get(bio) ?? 0) + 1)
       }
     }
@@ -143,7 +175,7 @@ export function IsolatedView(props: IsolatedViewProps) {
     }
     return rows.sort((a, b) => b.share - a.share)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entity.slot, props.biomes, base.width, base.height])
+  }, [rolled, props.biomes, base.width, base.height])
 
   /** PNG no dobro do tamanho do recorte: nitido sem virar arquivo gigante. */
   const savePng = () => {
@@ -249,7 +281,7 @@ export function IsolatedView(props: IsolatedViewProps) {
                   key={poi.id}
                   className="iso-poi"
                   style={{
-                    left: (poi.x - bounds[0]) * scale,
+                    left: (rollX(poi.x) - bounds[0]) * scale,
                     top: (poi.y - bounds[1]) * scale,
                   }}
                   title={POI_TYPES[poi.type].label}

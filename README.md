@@ -285,7 +285,12 @@ no globo.
 
 `1` Política, `2` Biomas, `3` Mista (o bioma em hachura sobre a cor do país).
 Na ficha de um território, o botão de olho abre o **recorte isolado**, com
-exportação em PNG e SVG.
+exportação em PNG e SVG. Um território que passa pela emenda lateral do mapa
+(metade colada na borda esquerda, metade na direita) aparece junto no
+recorte, como no globo: o mapa é "girado" para começar no maior vão vazio
+entre os pedaços. Isso só acontece quando o desenho fica bem mais estreito
+(até 3/4 da largura). Um território espalhado pelo mundo todo continua com
+a cara do mapa.
 
 ### Globo e sistema
 

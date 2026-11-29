@@ -1261,3 +1261,67 @@ export function terrainSpecks(
   }
   return { count: found.length, pixels, rect }
 }
+
+/* ---------------------------------------------------- recorte na emenda */
+
+/**
+ * Onde "cortar" o planeta para mostrar um territorio inteiro, junto.
+ *
+ * O mapa e um cilindro: a borda esquerda encosta na direita. Um territorio
+ * que passa pela emenda (metade colada na esquerda, metade na direita)
+ * ganharia uma caixa do tamanho do mapa. Aqui se procura o maior vao vazio
+ * entre as colunas que ele ocupa, dando a volta: se cortar o cilindro nesse
+ * vao deixa o desenho bem mais estreito (ate 3/4) do que na emenda de sempre, a
+ * resposta e a coluna onde o territorio recomeca depois do vao. Senao, 0 --
+ * um imperio espalhado pelo mundo continua aparecendo como no mapa.
+ */
+export function seamShift(layer: Uint16Array, width: number, height: number, slot: number): number {
+  const used = new Uint8Array(width)
+  let min = width
+  let max = -1
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      if (layer[row + x] !== slot) continue
+      used[x] = 1
+      if (x < min) min = x
+      if (x > max) max = x
+    }
+  }
+  if (max < 0) return 0
+  const plain = max - min + 1
+  // Maior sequencia de colunas vazias, dando a volta.
+  let bestLen = 0
+  let bestEnd = -1
+  let run = 0
+  for (let k = 0; k < width * 2; k++) {
+    const x = k % width
+    if (used[x]) {
+      run = 0
+      continue
+    }
+    run++
+    if (run > bestLen && run <= width) {
+      bestLen = run
+      bestEnd = x
+    }
+  }
+  const wrapped = width - bestLen
+  // So gira quando o ganho e grande: um imperio espalhado, que encolheria um
+  // pouco, continua com a cara do mapa.
+  if (bestEnd < 0 || wrapped > plain * 0.75) return 0
+  return (bestEnd + 1) % width
+}
+
+/** Gira as colunas: a coluna `shift` vira a 0 (o que sai pela esquerda volta pela direita). */
+export function rollColumns(layer: Uint16Array, width: number, shift: number): Uint16Array {
+  if (shift === 0) return layer
+  const out = new Uint16Array(layer.length)
+  const height = layer.length / width
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    out.set(layer.subarray(row + shift, row + width), row)
+    out.set(layer.subarray(row, row + shift), row + width - shift)
+  }
+  return out
+}
