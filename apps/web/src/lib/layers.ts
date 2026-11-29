@@ -878,6 +878,34 @@ export function paintComposite(
 }
 
 /**
+ * Compoe um retangulo direto num buffer RGBA do tamanho do mapa: a pele do
+ * globo em modo de edicao, atualizada so onde a tinta caiu.
+ */
+export function composeIntoTexture(
+  out: Uint8ClampedArray,
+  base: MapBase,
+  territory: Uint16Array,
+  biome: Uint16Array,
+  palette: Palette,
+  view: ViewOptions,
+  rect: Rect,
+): void {
+  const { x0, y0, w, h } = clampRect(base, rect)
+  if (w <= 0 || h <= 0) return
+  const stride = base.width * 4
+  if (w === base.width) {
+    // Linhas inteiras: o passo do buffer e o mesmo, compoe no lugar.
+    composeInto(out.subarray(y0 * stride, (y0 + h) * stride), base, territory, biome, palette, view, 0, y0, w, h, 0, false)
+    return
+  }
+  const tmp = new Uint8ClampedArray(w * h * 4)
+  composeInto(tmp, base, territory, biome, palette, view, x0, y0, w, h, 0, false)
+  for (let y = 0; y < h; y++) {
+    out.set(tmp.subarray(y * w * 4, (y + 1) * w * 4), (y0 + y) * stride + x0 * 4)
+  }
+}
+
+/**
  * So o chao, com as texturas: o fundo sobre o qual o caminho vetorial pinta
  * paises, biomas e a costa.
  */

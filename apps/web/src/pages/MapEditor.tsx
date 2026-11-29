@@ -24,6 +24,7 @@ import {
   anchorOf,
   cleanLayer,
   clearSlot,
+  composeIntoTexture,
   hexToRgb,
   materialPalette,
   measurePhases,
@@ -162,8 +163,13 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   useEffect(() => {
     localStorage.setItem(PROTECT_KEY, protect ? '1' : '0')
   }, [protect])
-  /** O globo e so visualizacao: o editor continua montado por tras. */
+  /** O globo: o editor continua montado por tras, com os mesmos arrays. */
   const [globe, setGlobe] = useState(false)
+  /** Pintando direto na esfera: o painel e as ferramentas ficam a vista. */
+  const [globeEditing, setGlobeEditing] = useState(false)
+  useEffect(() => {
+    if (!globe) setGlobeEditing(false)
+  }, [globe])
   /** Apagar e alvo de pintura: o laco e o balde e que dizem onde. */
   const [erasing, setErasing] = useState(false)
   const [activePaint, setActivePaint] = useState<{ layer: PaintLayer; slot: number }>({
@@ -923,8 +929,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         return
       }
       if (globe) {
-        if (event.key === 'Escape') setGlobe(false)
-        return
+        if (event.key === 'Escape') {
+          setGlobe(false)
+          return
+        }
+        // Editando na esfera, valem os mesmos atalhos do mapa (abaixo).
+        if (!globeEditing) return
       }
       if (event.key === 'Escape') {
         if (placingPoi) setPlacingPoi(null)
@@ -958,7 +968,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [placingPoi, undo, selection, deletePoi, isolated, globe, settingsOpen, reprojectOpen, dirty, busy, save])
+  }, [placingPoi, undo, selection, deletePoi, isolated, globe, globeEditing, settingsOpen, reprojectOpen, dirty, busy, save])
 
   /* -------------------------------------------------------------- paleta */
 
@@ -1010,6 +1020,25 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     ctx.drawImage(raw, 0, 0, canvas.width, canvas.height)
     return { canvas, vector: false }
   }, [base, layers, palette, view.mode, world.materials])
+
+  /**
+   * A pele do globo em edicao: o mesmo composto do mapa, sem linhas (elas vao
+   * por cima em vetor), escrito direto no buffer da textura.
+   */
+  const composeGlobeRaster = useCallback(
+    (out: Uint8ClampedArray, rect: Rect | null) => {
+      composeIntoTexture(
+        out,
+        base,
+        layers.territory,
+        layers.biome,
+        palette,
+        { mode: view.mode, showBorders: false, coastLine: false },
+        rect ?? rectOf(0, 0, base.width - 1, base.height - 1),
+      )
+    },
+    [base, layers, palette, view.mode],
+  )
 
   /** Costa e fronteiras em vetor, para o globo projetar a cada quadro. */
   const makeGlobeLines = useCallback((): GlobeLines | null => {
@@ -1146,16 +1175,6 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           showGuides={showGuides}
         />
 
-        <ToolDock
-          tool={tool}
-          onTool={setTool}
-          brushSize={brushSize}
-          onBrushSize={setBrushSize}
-          protectLayer={activePaint.layer === 'terrain' ? null : activePaint.layer}
-          protect={protect}
-          onProtect={setProtect}
-        />
-
         {globe && (
           <GlobeView
             body={meta}
@@ -1183,6 +1202,29 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
               setSelection({ kind: 'poi', id })
             }}
             onClose={() => setGlobe(false)}
+            editing={globeEditing}
+            onEditing={setGlobeEditing}
+            tool={tool}
+            brushSize={brushSize}
+            erasing={erasing}
+            beginStroke={() => mapRef.current?.beginStroke() ?? null}
+            subscribeRepaint={(listener) => mapRef.current?.onRepaint(listener) ?? (() => {})}
+            composeRaster={composeGlobeRaster}
+            rasterKey={view.mode + ':' + paletteVersion}
+          />
+        )}
+
+        {/* Por cima do globo so quando ele esta em edicao. */}
+        {(!globe || globeEditing) && (
+          <ToolDock
+            tool={tool}
+            onTool={setTool}
+            brushSize={brushSize}
+            onBrushSize={setBrushSize}
+            protectLayer={activePaint.layer === 'terrain' ? null : activePaint.layer}
+            protect={protect}
+            onProtect={setProtect}
+            raised={globe}
           />
         )}
 

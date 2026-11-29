@@ -211,15 +211,23 @@ export function lonLatOf(
   return [(x / width) * Math.PI * 2 - Math.PI, Math.PI / 2 - (y / height) * Math.PI]
 }
 
-/** Tela -> longitude e latitude, ou null se o clique caiu fora do disco. */
+/**
+ * Tela -> longitude e latitude, ou null se o clique caiu fora do disco. Com
+ * `roll`, desfaz a inclinacao do eixo do mesmo jeito que renderGlobe.
+ */
 export function unproject(
   x: number,
   y: number,
   sphere: Sphere,
   rot: Rotation,
+  roll = 0,
 ): [number, number] | null {
-  const dx = (x - sphere.cx) / sphere.r
-  const dy = -(y - sphere.cy) / sphere.r
+  const sx = x - sphere.cx
+  const sy = y - sphere.cy
+  const cr = Math.cos(roll)
+  const sr = Math.sin(roll)
+  const dx = (sx * cr + sy * sr) / sphere.r
+  const dy = -(-sx * sr + sy * cr) / sphere.r
   const nz2 = 1 - dx * dx - dy * dy
   if (nz2 <= 0) return null
   const nz = Math.sqrt(nz2)

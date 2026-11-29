@@ -11,6 +11,8 @@ interface ToolDockProps {
   protectLayer: 'territory' | 'biome' | null
   protect: boolean
   onProtect: (on: boolean) => void
+  /** Sobe um pouco: por cima do globo, para nao cobrir o rodape dele. */
+  raised?: boolean
 }
 
 /** Ferramentas que pintam area: e nelas que a protecao faz diferenca. */
@@ -32,6 +34,7 @@ export function ToolDock({
   protectLayer,
   protect,
   onProtect,
+  raised = false,
 }: ToolDockProps) {
   const [open, setOpen] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -55,7 +58,7 @@ export function ToolDock({
   }, [open])
 
   return (
-    <div className="dock" ref={dockRef}>
+    <div className={'dock' + (raised ? ' dock--raised' : '')} ref={dockRef}>
       {open && (
         <div className="dock-menu" role="menu">
           {TOOLS.map((t) => (

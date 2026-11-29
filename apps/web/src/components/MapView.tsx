@@ -41,6 +41,7 @@ import {
 import { traceCoast, traceLayer } from '../lib/trace'
 import { drawScene, toShape, type Scene, type Shape } from '../lib/vectorPaint'
 import { POI_TYPES } from '../lib/poiTypes'
+import type { Ink } from '../lib/spherePaint'
 
 const MAX_SCALE = 12
 const MIN_ZOOM_FACTOR = 0.8
@@ -71,6 +72,22 @@ export interface MapViewHandle {
    * enquanto ainda estao sendo tracados.
    */
   scene(): Scene | null
+  /**
+   * Abre uma pincelada vinda de fora (o globo): cada `apply` roda uma
+   * operacao sobre a camada armada, com a tinta, o estencil e a protecao de
+   * agora, e repinta o que mudou; `end` fecha o passo como uma pincelada do
+   * mapa (arrumacao do terreno, desfazer, rascunho). null sem tinta armada.
+   */
+  beginStroke(): PaintSession | null
+  /** Avisa a cada repintura (o retangulo, ou null para o mapa todo). */
+  onRepaint(listener: (rect: Rect | null) => void): () => void
+}
+
+export interface PaintSession {
+  apply(op: (ink: Ink) => Rect | null): Rect | null
+  end(): void
+  /** Camada de terreno: todo pixel e de algum material, nao ha apagar. */
+  terrain: boolean
 }
 
 interface MapViewProps {
@@ -241,6 +258,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   const keep = protect && !pintandoTerreno && activeSlot !== 0 ? activeSlot : null
 
   /* ----------------------------------------------------- textura composta */
+  const repaintListeners = useRef(new Set<(rect: Rect | null) => void>())
   const repaint = useCallback(
     (rect: Rect | null, terrainToo = false) => {
       const composite = compositeRef.current
@@ -257,6 +275,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       // tracagem, e ate la quem aparece na tela e a textura raster.
       staleRef.current = true
       bumpFrame((n) => n + 1)
+      for (const listener of repaintListeners.current) listener(rect && area)
     },
     [base, territory, biome, palette, view],
   )
@@ -358,9 +377,13 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   const [solidShape, setSolidShape] = useState<Shape | null>(null)
   /** O primeiro tracado da costa ja aconteceu (mesmo que nao haja costa). */
   const [solidReady, setSolidReady] = useState(false)
+  /** De que versao do terreno e a costa tracada: quem pede a cena quer a de agora. */
+  const [coastOf, setCoastOf] = useState(-1)
   const [shapes, setShapes] = useState<{
     territory: Map<number, Shape>
     biome: Map<number, Shape>
+    /** A layerVersion que estes contornos tracaram. */
+    version: number
   } | null>(null)
 
   useEffect(() => {
@@ -381,6 +404,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       if (!alive) return
       setSolidShape(loops.length ? toShape(loops) : null)
       setSolidReady(true)
+      setCoastOf(terrainVersion)
       bumpFrame((n) => n + 1)
     }, 0)
     return () => {
@@ -399,7 +423,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       }
       return out
     }
-    setShapes({ territory: build(territory), biome: build(biome) })
+    setShapes({ territory: build(territory), biome: build(biome), version: layerVersion })
     staleRef.current = false
     bumpFrame((n) => n + 1)
   }, [layerVersion, territory, biome, base.width, base.height])
@@ -573,7 +597,36 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       scene: () => {
         const ground = groundRef.current
         if (!scene || !ground || !solidReady || staleRef.current) return null
+        // Contornos tracados numa versao anterior (o estado novo ainda nao
+        // chegou a esta renderizacao): quem pede espera e tenta de novo.
+        if (shapes?.version !== layerVersion || coastOf !== terrainVersion) return null
         return { ...scene, terrain: ground.canvas }
+      },
+      beginStroke: () => {
+        if (!temTinta) return null
+        const journal = new Journal()
+        let dirty: Rect | null = null
+        const ink: Ink = { target: activeLayer, base, value: paintValue, allowed, journal, keep }
+        return {
+          terrain: pintandoTerreno,
+          apply: (op) => {
+            const changed = op(ink)
+            if (changed) {
+              dirty = unionRect(dirty, changed)
+              repaint(changed, pintandoTerreno)
+            }
+            return changed
+          },
+          end: () => {
+            if (journal.size > 0) finishStroke(journal, dirty)
+          },
+        }
+      },
+      onRepaint: (listener) => {
+        repaintListeners.current.add(listener)
+        return () => {
+          repaintListeners.current.delete(listener)
+        }
       },
       focusOn: (tx: number, ty: number, scale?: number) => {
         if (animation.current) cancelAnimationFrame(animation.current)
@@ -598,7 +651,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         animation.current = requestAnimationFrame(step)
       },
     }),
-    [fit, zoomAt, repaint, size, viewport, fitScale, scene, solidReady],
+    // Sem lista: a pincelada de fora tem de ver a tinta e a camada de agora.
   )
 
   useEffect(() => {

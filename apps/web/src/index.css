@@ -1009,6 +1009,23 @@ code {
   cursor: grabbing;
 }
 
+/* Editando: o painel do mapa fica a vista (o que esta armado, as fichas). */
+.globe--editing {
+  right: 340px;
+}
+
+/* O pincel e desenhado na esfera; o laco quer mira. */
+.globe-stage--paint,
+.globe-stage--paint:active {
+  cursor: crosshair;
+}
+
+/* A doca por cima do globo, acima do rodape dele. */
+.dock--raised {
+  bottom: 48px;
+  z-index: 31;
+}
+
 .globe-canvas {
   display: block;
   position: absolute;

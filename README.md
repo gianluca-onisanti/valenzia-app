@@ -291,6 +291,30 @@ os contornos vetoriais são levados para a esfera e riscados direto na tela a
 cada quadro, com espessura fixa. Por isso continuam finos e lisos em
 qualquer zoom.
 
+#### Editar no globo
+
+O botão **Editar**, na barra do globo, deixa pintar direto na esfera. O globo
+abre espaço para o painel lateral (o que está armado e as fichas continuam à
+vista) e a doca de ferramentas aparece por cima dele. Valem os mesmos atalhos
+do mapa, além de mais dois gestos: o **botão direito** ou **Espaço + arrastar**
+giram o globo, e a roda do mouse aproxima.
+
+- **Pincel** (`B`): um disco na esfera, do mesmo tamanho de chão que o pincel
+  cobre no equador do mapa plano. O contorno dele aparece projetado na
+  esfera, e perto da borda vira elipse. O traço segue o grande círculo, o
+  caminho que a mão fez na esfera. Perto do polo, uma pincelada reta no globo
+  vira no plano uma faixa larga e curva. É assim que se desenha uma calota
+  polar.
+- **Apagar** (`E`), **Sobrepor / Preservar** (`P`), o estêncil por fase e o
+  `Ctrl+Z` funcionam igual ao plano. O globo pinta nos mesmos arrays do
+  editor, com o mesmo diário de desfazer, então rascunho, medidas e Salvar
+  não mudam.
+
+Enquanto se edita, a pele da esfera é o raster do mapa, recomposto só no
+pedaço que a tinta tocou, para a pincelada aparecer na hora. Costa e
+fronteiras somem durante o traço e voltam assim que os contornos são
+retraçados. Ao sair do modo de edição, a pele vetorial volta.
+
 O sistema tem **uma disposição só**, medida em raios do planeta. Trocar de
 foco só muda o centro da câmera e o zoom. Por isso, se a lua aparece com um
 quinto do tamanho do planeta na vista do planeta, na vista da lua o planeta

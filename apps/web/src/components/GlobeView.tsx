@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BodyMeta, BodySummary, RingSpec } from '@valenzia/shared'
-import type { Poi, World } from '../types'
+import type { Poi, Rect, Tool, World } from '../types'
 import type { MapBase } from '../lib/layers'
 import {
   clampLat,
@@ -10,7 +10,10 @@ import {
   type Rotation,
   type Sphere,
   type Texture,
+  unproject,
 } from '../lib/globe'
+import { stampSphericalDisc, stampSphericalStroke } from '../lib/spherePaint'
+import type { PaintSession } from './MapView'
 import { drawRingHalf, ringStops, type RingStop } from '../lib/rings'
 import { strokeOnSphere, toSphere, type SpherePolyline } from '../lib/globeLines'
 import { coastAlpha } from '../lib/vectorPaint'
@@ -40,7 +43,25 @@ interface GlobeViewProps {
   onClose: () => void
   /** Muda quando a textura do mapa foi repintada (visao, cores, pintura). */
   version: string
+  /** Modo de edicao: o globo pinta nos mesmos arrays do mapa. */
+  editing: boolean
+  onEditing: (on: boolean) => void
+  tool: Tool
+  /** Raio do pincel em pixels do mapa: no globo, o mesmo chao no equador. */
+  brushSize: number
+  erasing: boolean
+  /** Abre uma pincelada na camada armada (null sem tinta). */
+  beginStroke: () => PaintSession | null
+  /** Ouve as repinturas do mapa: pintura, desfazer, arrumacao. */
+  subscribeRepaint: (listener: (rect: Rect | null) => void) => () => void
+  /** Compoe um retangulo (ou o mapa todo) na pele de edicao, sem linhas. */
+  composeRaster: (out: Uint8ClampedArray, rect: Rect | null) => void
+  /** Muda quando a pele de edicao precisa ser refeita inteira (visao, cores). */
+  rasterKey: string
 }
+
+/** Ferramentas que pintam no globo; as outras so giram. */
+const PAINT_TOOLS: Tool[] = ['brush']
 
 /** Os contornos do mapa plano que o globo risca por cima da pele. */
 export interface GlobeLines {
@@ -304,6 +325,8 @@ export function GlobeView(props: GlobeViewProps) {
   // refazem a pele (so as linhas, se faltarem).
   const vectorDone = useRef('')
   useEffect(() => {
+    // Em edicao a pele e o raster ao vivo (ver abaixo); a vetorial volta na saida.
+    if (props.editing) return
     const key = props.version + ':' + base.width + 'x' + base.height
     if (vectorDone.current === key) return
     const made = makeTexture()
@@ -316,7 +339,33 @@ export function GlobeView(props: GlobeViewProps) {
     if (vector) vectorDone.current = key
     else if (retry < MAX_RETRIES) setPending(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.version, base.width, base.height, retry])
+  }, [props.version, base.width, base.height, retry, props.editing])
+
+  /**
+   * A pele de edicao: o composto raster no tamanho do mapa, montado uma vez e
+   * depois recomposto so no retangulo que cada repintura do mapa avisa. Assim
+   * a tinta aparece na esfera enquanto a mao pinta -- refazer a pele vetorial
+   * (~16 Mpx) a cada carimbo seria inviavel.
+   */
+  const [paintTick, setPaintTick] = useState(0)
+  const { composeRaster, subscribeRepaint } = props
+  useEffect(() => {
+    if (!props.editing) return
+    const data = new Uint8ClampedArray(base.width * base.height * 4)
+    composeRaster(data, null)
+    const tex: Texture = { data, width: base.width, height: base.height }
+    setTexture(tex)
+    const off = subscribeRepaint((rect) => {
+      composeRaster(tex.data, rect)
+      setPaintTick((n) => n + 1)
+    })
+    return () => {
+      off()
+      // Saiu da edicao (ou a pele mudou): a vetorial tem de ser refeita.
+      vectorDone.current = ''
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.editing, props.rasterKey, base.width, base.height])
 
   /** Costa e fronteiras ja na esfera, prontas para girar e projetar. */
   const linesRef = useRef<{ coast: SpherePolyline[]; borders: { lines: SpherePolyline[]; color: string }[] } | null>(null)
@@ -389,13 +438,40 @@ export function GlobeView(props: GlobeViewProps) {
     )
     ctx.putImageData(image, 0, 0)
     focusRef.current = canvas
-  }, [texture, sphere, rotation, size, radius, spinning, focusRoll])
+  }, [texture, sphere, rotation, size, radius, spinning, focusRoll, paintTick])
 
   /* ---------------------------------------------------- a cena, a cada quadro */
   const focusMember = system?.focus ?? null
   const mapWidth = base.width
-  const live = useRef({ rotation, sphere, visible, rings: body.rings, focusMember, focusRoll, systemRoll, mapWidth })
-  live.current = { rotation, sphere, visible, rings: body.rings, focusMember, focusRoll, systemRoll, mapWidth }
+  const version = props.version
+  /** Raio angular do pincel: o mesmo chao que ele cobre no equador do mapa plano. */
+  const rho = (props.brushSize * Math.PI * 2) / base.width
+  const showBrush = props.editing && props.tool === 'brush'
+  const brushColor = props.erasing ? '#ff9b8f' : '#ffe9b0'
+  const liveNow = {
+    rotation,
+    sphere,
+    visible,
+    rings: body.rings,
+    focusMember,
+    focusRoll,
+    systemRoll,
+    mapWidth,
+    version,
+    rho,
+    showBrush,
+    brushColor,
+  }
+  const live = useRef(liveNow)
+  live.current = liveNow
+  /** Onde o mouse esta na esfera (lon, lat), para desenhar o pincel. */
+  const cursorRef = useRef<[number, number] | null>(null)
+  /**
+   * Versao do mapa em que a pincelada comecou: ate o editor retracar os
+   * contornos (a versao muda), costa e fronteiras velhas nao sao riscadas
+   * por cima da tinta nova.
+   */
+  const linesStaleRef = useRef<string | null>(null)
   const focusStops = useMemo(() => (body.rings ? ringStops(body.rings) : null), [body.rings])
   const focusStopsRef = useRef(focusStops)
   focusStopsRef.current = focusStops
@@ -534,7 +610,7 @@ export function GlobeView(props: GlobeViewProps) {
       // Costa e fronteiras, em vetor por cima da pele: finas em qualquer
       // zoom. A costa esmaece de longe, como no mapa plano, medida em
       // pixels de tela por pixel do mapa no equador.
-      const outlines = linesRef.current
+      const outlines = live.current.version === linesStaleRef.current ? null : linesRef.current
       if (outlines) {
         ctx.save()
         ctx.lineJoin = 'round'
@@ -552,6 +628,41 @@ export function GlobeView(props: GlobeViewProps) {
       }
 
       ring(ctx, cx, cy, r, rings, focusStopsRef.current, sinLat, 'front', froll)
+
+      // O pincel, projetado na esfera: perto da borda vira elipse, e mostra
+      // exatamente o chao que vai pegar.
+      const at = cursorRef.current
+      if (live.current.showBrush && at) {
+        const rho = live.current.rho
+        const sphereNow = { cx, cy, r }
+        const [lon1, lat1] = at
+        const sinA = Math.sin(lat1)
+        const cosA = Math.cos(lat1)
+        ctx.save()
+        ctx.beginPath()
+        let pen = false
+        for (let k = 0; k <= 64; k++) {
+          const th = (k / 64) * Math.PI * 2
+          const lat2 = Math.asin(sinA * Math.cos(rho) + cosA * Math.sin(rho) * Math.cos(th))
+          const lon2 =
+            lon1 + Math.atan2(Math.sin(th) * Math.sin(rho) * cosA, Math.cos(rho) - sinA * Math.sin(lat2))
+          const q = projectPoint(lon2, lat2, sphereNow, rot, froll)
+          if (!q.visible) {
+            pen = false
+            continue
+          }
+          if (pen) ctx.lineTo(q.x, q.y)
+          else ctx.moveTo(q.x, q.y)
+          pen = true
+        }
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)'
+        ctx.lineWidth = 3 * dpr
+        ctx.stroke()
+        ctx.strokeStyle = live.current.brushColor
+        ctx.lineWidth = 1.5 * dpr
+        ctx.stroke()
+        ctx.restore()
+      }
 
       // Os nomes acompanham os corpos; quem esta escondido atras do foco some.
       for (const p of placed) {
@@ -593,14 +704,78 @@ export function GlobeView(props: GlobeViewProps) {
     }
   }, [spinning, spinSign])
 
+  /* ------------------------------------------------------------ edicao */
+  // Entrar na edicao para o giro: ninguem pinta um alvo andando.
+  useEffect(() => {
+    if (props.editing) setSpinning(false)
+    else cursorRef.current = null
+  }, [props.editing])
+
+  /** Espaco segurado: o arrasto gira mesmo com uma ferramenta de pintura. */
+  const spaceRef = useRef(false)
+  useEffect(() => {
+    if (!props.editing) return
+    const down = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return
+      e.preventDefault()
+      spaceRef.current = true
+    }
+    const up = (e: KeyboardEvent) => {
+      if (e.key === ' ') spaceRef.current = false
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      spaceRef.current = false
+    }
+  }, [props.editing])
+
+  const strokeRef = useRef<{ session: PaintSession; last: [number, number] | null } | null>(null)
+
+  /** Tela -> (lon, lat) na esfera, ou null fora dela. */
+  const lonLatAt = (event: React.PointerEvent): [number, number] | null => {
+    const rect = hostRef.current?.getBoundingClientRect()
+    if (!rect) return null
+    return unproject(event.clientX - rect.left, event.clientY - rect.top, sphere, rotation, focusRoll)
+  }
+
+  const paints = props.editing && PAINT_TOOLS.includes(props.tool)
+
   const onPointerDown = (event: React.PointerEvent) => {
     ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
+    setSpinning(false)
+    if (paints && event.button === 0 && !spaceRef.current) {
+      const session = props.beginStroke()
+      if (session) {
+        const at = lonLatAt(event)
+        if (at) session.apply((ink) => stampSphericalDisc(ink, at[0], at[1], rho))
+        strokeRef.current = { session, last: at }
+        linesStaleRef.current = props.version
+        coarseRef.current = true
+        return
+      }
+    }
     draggingRef.current = { x: event.clientX, y: event.clientY, moved: false }
     coarseRef.current = true
-    setSpinning(false)
   }
 
   const onPointerMove = (event: React.PointerEvent) => {
+    if (props.editing) cursorRef.current = lonLatAt(event)
+    const stroke = strokeRef.current
+    if (stroke) {
+      const at = lonLatAt(event)
+      // Fora do disco a caneta levanta; volta a pintar quando entrar de novo.
+      if (at) {
+        const from = stroke.last
+        stroke.session.apply((ink) =>
+          from ? stampSphericalStroke(ink, from, at, rho) : stampSphericalDisc(ink, at[0], at[1], rho),
+        )
+      }
+      stroke.last = at
+      return
+    }
     const drag = draggingRef.current
     if (!drag) return
     const dx = event.clientX - drag.x
@@ -625,6 +800,11 @@ export function GlobeView(props: GlobeViewProps) {
   }
 
   const onPointerUp = () => {
+    const stroke = strokeRef.current
+    if (stroke) {
+      strokeRef.current = null
+      stroke.session.end()
+    }
     draggingRef.current = null
     coarseRef.current = false
     // Um redesenho em resolucao cheia agora que a mao parou.
@@ -659,7 +839,7 @@ export function GlobeView(props: GlobeViewProps) {
   }, [props.pois, showPois, sphere, rotation, base.width, base.height, radius, focusRoll])
 
   return (
-    <div className="globe">
+    <div className={'globe' + (props.editing ? ' globe--editing' : '')}>
       <div className="globe-bar">
         <strong>{props.world.name}</strong>
         <span className="muted small">
@@ -667,6 +847,13 @@ export function GlobeView(props: GlobeViewProps) {
           {((rotation.lat * 180) / Math.PI).toFixed(0)}deg
         </span>
         <div className="spacer" />
+        <button
+          className={'chip' + (props.editing ? ' active' : '')}
+          title="Pintar direto na esfera, com as ferramentas e o painel do mapa"
+          onClick={() => props.onEditing(!props.editing)}
+        >
+          Editar
+        </button>
         <button
           className={'chip' + (spinning ? ' active' : '')}
           onClick={() => setSpinning((v) => !v)}
@@ -721,8 +908,14 @@ export function GlobeView(props: GlobeViewProps) {
       </div>
 
       <div
-        className="globe-stage"
+        className={'globe-stage' + (paints ? ' globe-stage--paint' : '')}
         ref={hostRef}
+        onContextMenu={(e) => {
+          if (props.editing) e.preventDefault()
+        }}
+        onPointerLeave={() => {
+          cursorRef.current = null
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -783,8 +976,9 @@ export function GlobeView(props: GlobeViewProps) {
       </div>
 
       <p className="globe-foot muted small">
-        Arraste para girar, roda do mouse para aproximar. Clique num corpo do ceu
-        para ir ate ele. So o X (ou Esc) volta para o mapa.
+        {props.editing
+          ? 'Pintando na esfera: botao direito ou Espaco + arraste giram, roda aproxima, Ctrl+Z desfaz. Esc volta ao mapa.'
+          : 'Arraste para girar, roda do mouse para aproximar. Clique num corpo do ceu para ir ate ele. So o X (ou Esc) volta para o mapa.'}
       </p>
     </div>
   )
