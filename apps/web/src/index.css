@@ -162,6 +162,53 @@ kbd {
   cursor: progress;
 }
 
+/* Visualizar x editar: o interruptor do modo, igual no mapa e no globo. */
+.edit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 13px 5px 10px;
+  background: var(--chrome-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.edit-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.edit-toggle:hover {
+  background: var(--chrome-3);
+}
+
+.edit-toggle.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Ficha em leitura: o nome como titulo e o texto corrido. */
+.title-text {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 2px 0 9px;
+  overflow-wrap: anywhere;
+}
+
+.field-text {
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.row--static {
+  cursor: default;
+}
+
 .active-paint {
   display: flex;
   align-items: center;
@@ -985,9 +1032,12 @@ code {
 
 /* ----------------------------------------------------------------- globo */
 
+/* O globo e outra vista do mapa: o painel lateral continua a vista, em
+   visualizacao (fichas) e em edicao (ferramentas). */
 .globe {
   position: absolute;
   inset: 0;
+  right: 340px;
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -1014,11 +1064,6 @@ code {
 
 .globe-stage:active {
   cursor: grabbing;
-}
-
-/* Editando: o painel do mapa fica a vista (o que esta armado, as fichas). */
-.globe--editing {
-  right: 340px;
 }
 
 /* O pincel e desenhado na esfera; o laco quer mira. */

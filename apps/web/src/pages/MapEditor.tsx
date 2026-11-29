@@ -167,11 +167,16 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   }, [protect])
   /** O globo: o editor continua montado por tras, com os mesmos arrays. */
   const [globe, setGlobe] = useState(false)
-  /** Pintando direto na esfera: o painel e as ferramentas ficam a vista. */
-  const [globeEditing, setGlobeEditing] = useState(false)
+  /**
+   * Visualizacao ou edicao -- um modo so, para o mapa e o globo (que sao so
+   * duas vistas do mesmo corpo). O mapa sempre abre em visualizacao: navegar,
+   * clicar e ler as fichas. Editar mostra as ferramentas, os campos e os
+   * atalhos de pintura, nas duas vistas.
+   */
+  const [editing, setEditing] = useState(false)
   useEffect(() => {
-    if (!globe) setGlobeEditing(false)
-  }, [globe])
+    if (!editing) setPlacingPoi(null)
+  }, [editing])
   /** Apagar e alvo de pintura: o laco e o balde e que dizem onde. */
   const [erasing, setErasing] = useState(false)
   const [activePaint, setActivePaint] = useState<{ layer: PaintLayer; slot: number }>({
@@ -930,22 +935,13 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         if (event.key === 'Escape') setIsolated(null)
         return
       }
-      if (globe) {
-        if (event.key === 'Escape') {
-          setGlobe(false)
-          return
-        }
-        // Editando na esfera, valem os mesmos atalhos do mapa (abaixo).
-        if (!globeEditing) return
+      if (globe && event.key === 'Escape') {
+        setGlobe(false)
+        return
       }
       if (event.key === 'Escape') {
         if (placingPoi) setPlacingPoi(null)
         else setSelection(null)
-        return
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-        event.preventDefault()
-        undo()
         return
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -953,7 +949,18 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         if (dirty && !busy) void save()
         return
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        if (editing && event.key.toLowerCase() === 'z') {
+          event.preventDefault()
+          undo()
+        }
+        return
+      }
+      // Trocar a visao vale nos dois modos; o resto e de quem esta editando.
+      if (event.key === '1') setView((v) => ({ ...v, mode: 'politica' }))
+      if (event.key === '2') setView((v) => ({ ...v, mode: 'biomas' }))
+      if (event.key === '3') setView((v) => ({ ...v, mode: 'mista' }))
+      if (!editing) return
       if (event.key === 'g') setTool('bucket')
       if (event.key === 'l') setTool('lasso')
       if (event.key === 'c') setTool('cut')
@@ -962,16 +969,13 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.key === 'm') setTool('move')
       if (event.key === '[') setBrushSize((s) => Math.max(BRUSH_MIN, Math.round(s / 1.25)))
       if (event.key === ']') setBrushSize((s) => Math.min(BRUSH_MAX, Math.round(s * 1.25) + 1))
-      if (event.key === '1') setView((v) => ({ ...v, mode: 'politica' }))
-      if (event.key === '2') setView((v) => ({ ...v, mode: 'biomas' }))
-      if (event.key === '3') setView((v) => ({ ...v, mode: 'mista' }))
       if (event.key === 'e') setErasing((v) => !v)
       if (event.key === 'p') setProtect((v) => !v)
       if (event.key === 'Delete' && selection?.kind === 'poi') deletePoi(selection.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [placingPoi, undo, selection, deletePoi, isolated, globe, globeEditing, settingsOpen, reprojectOpen, dirty, busy, save])
+  }, [placingPoi, undo, selection, deletePoi, isolated, globe, editing, settingsOpen, reprojectOpen, dirty, busy, save])
 
   /* -------------------------------------------------------------- paleta */
 
@@ -1111,6 +1115,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         onToggleErasing={() => setErasing((v) => !v)}
         globe={globe}
         onToggleGlobe={() => setGlobe((v) => !v)}
+        editing={editing}
+        onToggleEditing={() => setEditing((v) => !v)}
         dirty={dirty}
         status={status}
         busy={busy}
@@ -1158,7 +1164,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           layerVersion={layerVersion}
           terrainVersion={terrainVersion}
           view={view}
-          tool={tool}
+          // Visualizando: arrastar navega e o clique abre a ficha.
+          tool={editing ? tool : 'select'}
           paintLayer={activePaint.layer}
           activeSlot={activePaint.slot}
           allowed={stencil}
@@ -1170,9 +1177,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           territoryStats={territoryStats}
           onSelect={setSelection}
           onStrokeEnd={onStrokeEnd}
-          placingPoi={placingPoi}
+          placingPoi={editing ? placingPoi : null}
           onPlacePoi={placePoi}
-          onMovePoi={movePoi}
+          onMovePoi={editing ? movePoi : () => {}}
           visiblePoiTypes={visiblePoiTypes}
           showPois={showPois}
           showLabels={showLabels}
@@ -1201,13 +1208,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             makeLines={makeGlobeLines}
             version={view.mode + view.showBorders + paletteVersion + ':' + layerVersion}
             pois={showPois ? world.pois.filter((p) => visiblePoiTypes.has(p.type)) : []}
-            onSelectPoi={(id) => {
-              setGlobe(false)
-              setSelection({ kind: 'poi', id })
-            }}
+            // O painel fica a vista ao lado do globo: a ficha abre ali mesmo.
+            onSelectPoi={(id) => setSelection({ kind: 'poi', id })}
             onClose={() => setGlobe(false)}
-            editing={globeEditing}
-            onEditing={setGlobeEditing}
+            editing={editing}
             tool={tool}
             cutMode={cutMode}
             brushSize={brushSize}
@@ -1219,8 +1223,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           />
         )}
 
-        {/* Por cima do globo so quando ele esta em edicao. */}
-        {(!globe || globeEditing) && (
+        {/* As ferramentas so existem editando -- no mapa e no globo. */}
+        {editing && (
           <ToolDock
             tool={tool}
             onTool={setTool}
@@ -1242,6 +1246,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         )}
 
         <Sidebar
+          editing={editing}
           world={world}
           selection={selection}
           activePaint={activePaint}

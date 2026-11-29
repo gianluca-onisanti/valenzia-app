@@ -56,6 +56,11 @@ const KIND_HINT: Record<TerritoryKind, string> = {
 }
 
 interface SidebarProps {
+  /**
+   * Visualizando, o painel so mostra: listas, areas e fichas em texto. Os
+   * campos, criar, excluir e armar a tinta aparecem editando.
+   */
+  editing: boolean
   world: World
   selection: Selection
   activePaint: { layer: PaintLayer; slot: number }
@@ -145,15 +150,19 @@ function ListPanel(props: SidebarProps) {
     const whole = props.phaseTotals.km2[TERRITORY_PHASE[kind]]
     return (
       <>
-        <button className="primary" onClick={() => props.onCreateTerritory(kind)}>
-          + {KIND_LABEL[kind].new}
-        </button>
-        {list.length === 0 && <p className="muted small hint">{KIND_HINT[kind]}</p>}
+        {props.editing && (
+          <button className="primary" onClick={() => props.onCreateTerritory(kind)}>
+            + {KIND_LABEL[kind].new}
+          </button>
+        )}
+        {list.length === 0 && (
+          <p className="muted small hint">{props.editing ? KIND_HINT[kind] : 'Nenhum ainda.'}</p>
+        )}
         <ul className="list">
           {list.map((entity) => {
             const stats = props.territoryStats.get(entity.slot)
             const isPainting =
-              activePaint.layer === 'territory' && activePaint.slot === entity.slot
+              props.editing && activePaint.layer === 'territory' && activePaint.slot === entity.slot
             return (
               <li key={entity.slot}>
                 <button
@@ -161,7 +170,7 @@ function ListPanel(props: SidebarProps) {
                   title={stats ? formatKm2(stats.km2) : 'Ainda sem pintura'}
                   onClick={() => {
                     props.onSelect({ kind: 'territory', slot: entity.slot })
-                    props.onPaintWith('territory', entity.slot)
+                    if (props.editing) props.onPaintWith('territory', entity.slot)
                     if (stats) props.onFocus(stats.anchor[0], stats.anchor[1])
                   }}
                 >
@@ -197,23 +206,30 @@ function ListPanel(props: SidebarProps) {
 
         {tab === 'biomas' && (
           <>
-            <p className="muted small hint">
-              Escolha um tipo para criar uma area nova, depois marque a area com
-              o laco, o pincel ou o balde. Bioma so pega em terreno solido.
-            </p>
-            <div className="chips">
-              {BIOME_TYPES.map((type) => (
-                <button key={type} className="chip" onClick={() => props.onCreateBiome(type)}>
-                  <span className="dot" style={{ background: BIOMES[type].color }} />
-                  {BIOMES[type].label}
-                </button>
-              ))}
-            </div>
+            {props.editing && (
+              <>
+                <p className="muted small hint">
+                  Escolha um tipo para criar uma area nova, depois marque a area com
+                  o laco, o pincel ou o balde. Bioma so pega em terreno solido.
+                </p>
+                <div className="chips">
+                  {BIOME_TYPES.map((type) => (
+                    <button key={type} className="chip" onClick={() => props.onCreateBiome(type)}>
+                      <span className="dot" style={{ background: BIOMES[type].color }} />
+                      {BIOMES[type].label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {!props.editing && world.biomes.length === 0 && (
+              <p className="muted small hint">Nenhum ainda.</p>
+            )}
             <ul className="list">
               {world.biomes.map((biome) => {
                 const stats = props.biomeStats.get(biome.slot)
                 const isPainting =
-                  activePaint.layer === 'biome' && activePaint.slot === biome.slot
+                  props.editing && activePaint.layer === 'biome' && activePaint.slot === biome.slot
                 return (
                   <li key={biome.slot}>
                     <button
@@ -221,7 +237,7 @@ function ListPanel(props: SidebarProps) {
                       title={stats ? formatKm2(stats.km2) : 'Ainda sem pintura'}
                       onClick={() => {
                         props.onSelect({ kind: 'biome', slot: biome.slot })
-                        props.onPaintWith('biome', biome.slot)
+                        if (props.editing) props.onPaintWith('biome', biome.slot)
                         if (stats) props.onFocus(stats.anchor[0], stats.anchor[1])
                       }}
                     >
@@ -243,21 +259,25 @@ function ListPanel(props: SidebarProps) {
 
         {tab === 'pontos' && (
           <>
-            <p className="muted small hint">
-              Clique num tipo e depois no mapa. Esc sai do modo.
-            </p>
-            <div className="chips">
-              {POI_TYPE_LIST.map((type) => (
-                <button
-                  key={type}
-                  className={'chip' + (props.placingPoi === type ? ' active' : '')}
-                  onClick={() => props.onPlacingPoi(props.placingPoi === type ? null : type)}
-                >
-                  <span className="dot" style={{ background: POI_TYPES[type].color }} />
-                  {POI_TYPES[type].label}
-                </button>
-              ))}
-            </div>
+            {props.editing && (
+              <>
+                <p className="muted small hint">
+                  Clique num tipo e depois no mapa. Esc sai do modo.
+                </p>
+                <div className="chips">
+                  {POI_TYPE_LIST.map((type) => (
+                    <button
+                      key={type}
+                      className={'chip' + (props.placingPoi === type ? ' active' : '')}
+                      onClick={() => props.onPlacingPoi(props.placingPoi === type ? null : type)}
+                    >
+                      <span className="dot" style={{ background: POI_TYPES[type].color }} />
+                      {POI_TYPES[type].label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             <h3 className="section-title">Mostrar no mapa</h3>
             <div className="chips">
@@ -311,17 +331,19 @@ function ListPanel(props: SidebarProps) {
  */
 function TerrainTab(props: SidebarProps) {
   const { world, activePaint } = props
-  const armed = activePaint.layer === 'terrain' ? activePaint.slot : -1
+  const armed = props.editing && activePaint.layer === 'terrain' ? activePaint.slot : -1
   const total =
     props.phaseTotals.km2.solid + props.phaseTotals.km2.liquid + props.phaseTotals.km2.gas
 
   return (
     <>
       <p className="muted small hint">
-        O chao do mapa. Escolha um material e desenhe com o pincel, o laco ou o
-        balde: e assim que se cria um continente do zero ou se abre um canal.
-        Pais pega so no solido, mar no liquido e zona no gas -- a tinta que
-        ficar do lado errado sai junto, no mesmo desfazer.
+        {props.editing
+          ? 'O chao do mapa. Escolha um material e desenhe com o pincel, o laco ou o ' +
+            'balde: e assim que se cria um continente do zero ou se abre um canal. ' +
+            'Pais pega so no solido, mar no liquido e zona no gas -- a tinta que ' +
+            'ficar do lado errado sai junto, no mesmo desfazer.'
+          : 'Os materiais do chao e quanto do corpo cada um cobre.'}
       </p>
 
       <ul className="list">
@@ -331,8 +353,8 @@ function TerrainTab(props: SidebarProps) {
           return (
             <li key={m.code}>
               <button
-                className={'row' + (isArmed ? ' row--open' : '')}
-                onClick={() => props.onPaintWith('terrain', m.code)}
+                className={'row' + (isArmed ? ' row--open' : '') + (props.editing ? '' : ' row--static')}
+                onClick={() => props.editing && props.onPaintWith('terrain', m.code)}
               >
                 <span className="dot" style={{ background: m.color }} />
                 <span className="row-name">{m.name}</span>
@@ -347,16 +369,20 @@ function TerrainTab(props: SidebarProps) {
         })}
       </ul>
 
-      <h3 className="section-title">Novo material</h3>
-      <div className="chips">
-        {(['solid', 'liquid', 'gas'] as Phase[]).map((phase) => (
-          <button key={phase} className="chip" onClick={() => props.onCreateMaterial(phase)}>
-            + {PHASE_LABEL[phase]}
-          </button>
-        ))}
-      </div>
+      {props.editing && (
+        <>
+          <h3 className="section-title">Novo material</h3>
+          <div className="chips">
+            {(['solid', 'liquid', 'gas'] as Phase[]).map((phase) => (
+              <button key={phase} className="chip" onClick={() => props.onCreateMaterial(phase)}>
+                + {PHASE_LABEL[phase]}
+              </button>
+            ))}
+          </div>
 
-      <SpeckCleaner {...props} />
+          <SpeckCleaner {...props} />
+        </>
+      )}
     </>
   )
 }
@@ -637,20 +663,26 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
           </button>
         }
       >
-        <input
-          className="title-input"
+        <Title
+          editing={props.editing}
           value={t.name}
-          onChange={(e) => props.onUpdateTerritory(t.slot, { name: e.target.value })}
+          onChange={(name) => props.onUpdateTerritory(t.slot, { name })}
         />
         <div className="swatch-row">
-          <ColorInput
-            value={t.color}
-            onChange={(color) => props.onUpdateTerritory(t.slot, { color })}
-          />
+          {props.editing ? (
+            <ColorInput
+              value={t.color}
+              onChange={(color) => props.onUpdateTerritory(t.slot, { color })}
+            />
+          ) : (
+            <span className="swatch" style={{ background: t.color }} />
+          )}
           <span className="muted small">{label.one}</span>
-          <button className="chip" onClick={() => props.onPaintWith('territory', t.slot)}>
-            pintar com este
-          </button>
+          {props.editing && (
+            <button className="chip" onClick={() => props.onPaintWith('territory', t.slot)}>
+              pintar com este
+            </button>
+          )}
         </div>
         {stats && (
           <p className="muted small">
@@ -664,11 +696,13 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
         {t.kind === 'country' && (
           <>
             <Field
+              editing={props.editing}
               label="Governo"
               value={t.governo}
               onChange={(v) => props.onUpdateTerritory(t.slot, { governo: v })}
             />
             <Field
+              editing={props.editing}
               label="Populacao"
               value={t.populacao}
               onChange={(v) => props.onUpdateTerritory(t.slot, { populacao: v })}
@@ -676,6 +710,7 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
           </>
         )}
         <Field
+          editing={props.editing}
           label="Descricao"
           value={t.descricao}
           multiline
@@ -684,16 +719,18 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
 
         <TerritoryPois {...props} slot={t.slot} />
 
-        <button
-          className="danger"
-          onClick={() => {
-            if (confirm('Excluir ' + t.name + ' e apagar a pintura dele?')) {
-              props.onDeleteTerritory(t.slot)
-            }
-          }}
-        >
-          Excluir
-        </button>
+        {props.editing && (
+          <button
+            className="danger"
+            onClick={() => {
+              if (confirm('Excluir ' + t.name + ' e apagar a pintura dele?')) {
+                props.onDeleteTerritory(t.slot)
+              }
+            }}
+          >
+            Excluir
+          </button>
+        )}
       </div>
     </aside>
   )
@@ -706,26 +743,32 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
   return (
     <aside className="panel">
       <DetailHead onBack={props.onBack} backLabel="Biomas">
-        <input
-          className="title-input"
+        <Title
+          editing={props.editing}
           value={b.name}
-          onChange={(e) => props.onUpdateBiome(b.slot, { name: e.target.value })}
+          onChange={(name) => props.onUpdateBiome(b.slot, { name })}
         />
         <div className="swatch-row">
           <span className="swatch" style={{ background: BIOMES[b.type].color }} />
-          <select
-            value={b.type}
-            onChange={(e) => props.onUpdateBiome(b.slot, { type: e.target.value as BiomeType })}
-          >
-            {BIOME_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {BIOMES[t].label}
-              </option>
-            ))}
-          </select>
-          <button className="chip" onClick={() => props.onPaintWith('biome', b.slot)}>
-            pintar
-          </button>
+          {props.editing ? (
+            <select
+              value={b.type}
+              onChange={(e) => props.onUpdateBiome(b.slot, { type: e.target.value as BiomeType })}
+            >
+              {BIOME_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {BIOMES[t].label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="muted small">{BIOMES[b.type].label}</span>
+          )}
+          {props.editing && (
+            <button className="chip" onClick={() => props.onPaintWith('biome', b.slot)}>
+              pintar
+            </button>
+          )}
         </div>
         {stats && (
           <p className="muted small">
@@ -736,21 +779,24 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
 
       <div className="panel-body">
         <Field
+          editing={props.editing}
           label="Descricao"
           value={b.descricao}
           multiline
           onChange={(v) => props.onUpdateBiome(b.slot, { descricao: v })}
         />
-        <button
-          className="danger"
-          onClick={() => {
-            if (confirm('Excluir ' + b.name + ' e apagar a pintura dela?')) {
-              props.onDeleteBiome(b.slot)
-            }
-          }}
-        >
-          Excluir
-        </button>
+        {props.editing && (
+          <button
+            className="danger"
+            onClick={() => {
+              if (confirm('Excluir ' + b.name + ' e apagar a pintura dela?')) {
+                props.onDeleteBiome(b.slot)
+              }
+            }}
+          >
+            Excluir
+          </button>
+        )}
       </div>
     </aside>
   )
@@ -764,23 +810,27 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
   return (
     <aside className="panel">
       <DetailHead onBack={props.onBack} backLabel="Pontos">
-        <input
-          className="title-input"
+        <Title
+          editing={props.editing}
           value={poi.name}
-          onChange={(e) => props.onUpdatePoi(poi.id, { name: e.target.value })}
+          onChange={(name) => props.onUpdatePoi(poi.id, { name })}
         />
         <div className="swatch-row">
           <span className="dot" style={{ background: POI_TYPES[poi.type].color }} />
-          <select
-            value={poi.type}
-            onChange={(e) => props.onUpdatePoi(poi.id, { type: e.target.value as PoiType })}
-          >
-            {POI_TYPE_LIST.map((t) => (
-              <option key={t} value={t}>
-                {POI_TYPES[t].label}
-              </option>
-            ))}
-          </select>
+          {props.editing ? (
+            <select
+              value={poi.type}
+              onChange={(e) => props.onUpdatePoi(poi.id, { type: e.target.value as PoiType })}
+            >
+              {POI_TYPE_LIST.map((t) => (
+                <option key={t} value={t}>
+                  {POI_TYPES[t].label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="small">{POI_TYPES[poi.type].label}</span>
+          )}
           <span className="muted small">
             {Math.round(poi.x)}, {Math.round(poi.y)}
           </span>
@@ -800,21 +850,25 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
             </button>
           ) : (
             <p className="muted small">
-              Territorio sem dono. Pinte um pais por baixo e o ponto passa a ser
-              dele sozinho.
+              {props.editing
+                ? 'Territorio sem dono. Pinte um pais por baixo e o ponto passa a ser dele sozinho.'
+                : 'Territorio sem dono.'}
             </p>
           )}
         </div>
 
         <Field
+          editing={props.editing}
           label="Descricao"
           value={poi.descricao}
           multiline
           onChange={(v) => props.onUpdatePoi(poi.id, { descricao: v })}
         />
-        <button className="danger" onClick={() => props.onDeletePoi(poi.id)}>
-          Excluir ponto
-        </button>
+        {props.editing && (
+          <button className="danger" onClick={() => props.onDeletePoi(poi.id)}>
+            Excluir ponto
+          </button>
+        )}
       </div>
     </aside>
   )
@@ -844,7 +898,9 @@ function TerritoryPois(props: SidebarProps & { slot: number }) {
 
       {inside.length === 0 && (
         <p className="muted small">
-          Nenhum ainda. Escolha um tipo abaixo e clique dentro das fronteiras.
+          {props.editing
+            ? 'Nenhum ainda. Escolha um tipo abaixo e clique dentro das fronteiras.'
+            : 'Nenhum ainda.'}
         </p>
       )}
 
@@ -866,6 +922,7 @@ function TerritoryPois(props: SidebarProps & { slot: number }) {
         ))}
       </ul>
 
+      {props.editing && (
       <div className="chips chips--add">
         {POI_TYPE_LIST.map((type) => (
           <button
@@ -879,21 +936,48 @@ function TerritoryPois(props: SidebarProps & { slot: number }) {
           </button>
         ))}
       </div>
+      )}
     </section>
   )
 }
 
+/** O nome no alto da ficha: campo editando, titulo visualizando. */
+function Title({
+  editing,
+  value,
+  onChange,
+}: {
+  editing: boolean
+  value: string
+  onChange: (value: string) => void
+}) {
+  if (!editing) return <h2 className="title-text">{value}</h2>
+  return <input className="title-input" value={value} onChange={(e) => onChange(e.target.value)} />
+}
+
 function Field({
+  editing,
   label,
   value,
   multiline,
   onChange,
 }: {
+  editing: boolean
   label: string
   value?: string
   multiline?: boolean
   onChange: (value: string) => void
 }) {
+  // Visualizando, so aparece o que foi preenchido.
+  if (!editing) {
+    if (!value?.trim()) return null
+    return (
+      <div className="field">
+        <label>{label}</label>
+        <p className="field-text">{value}</p>
+      </div>
+    )
+  }
   return (
     <div className="field">
       <label>{label}</label>

@@ -48,9 +48,8 @@ interface GlobeViewProps {
   onClose: () => void
   /** Muda quando a textura do mapa foi repintada (visao, cores, pintura). */
   version: string
-  /** Modo de edicao: o globo pinta nos mesmos arrays do mapa. */
+  /** Modo de edicao (o mesmo do mapa): o globo pinta nos mesmos arrays. */
   editing: boolean
-  onEditing: (on: boolean) => void
   tool: Tool
   /** Cortar: area (laco) ou racha (traco). */
   cutMode: CutMode
@@ -927,13 +926,6 @@ export function GlobeView(props: GlobeViewProps) {
         </span>
         <div className="spacer" />
         <button
-          className={'chip' + (props.editing ? ' active' : '')}
-          title="Pintar direto na esfera, com as ferramentas e o painel do mapa"
-          onClick={() => props.onEditing(!props.editing)}
-        >
-          Editar
-        </button>
-        <button
           className={'chip' + (spinning ? ' active' : '')}
           onClick={() => setSpinning((v) => !v)}
         >
@@ -1061,7 +1053,7 @@ export function GlobeView(props: GlobeViewProps) {
       <p className="globe-foot muted small">
         {props.editing
           ? 'Pintando na esfera: botao direito ou Espaco + arraste giram, roda aproxima, Ctrl+Z desfaz. Esc volta ao mapa.'
-          : 'Arraste para girar, roda do mouse para aproximar. Clique num corpo do ceu para ir ate ele. So o X (ou Esc) volta para o mapa.'}
+          : 'Arraste para girar, roda do mouse para aproximar. Clique num corpo do ceu para ir ate ele. Esc volta ao mapa.'}
       </p>
     </div>
   )

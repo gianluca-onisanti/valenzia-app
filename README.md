@@ -148,7 +148,19 @@ lado do nome, no editor. Essas mudanças são gravadas na hora.
 
 ### Ferramentas
 
-No botão flutuante do canto inferior esquerdo (atalhos entre parênteses):
+**Visualizar e editar.** Todo corpo abre em **visualização**, tanto no mapa
+quanto no globo. Nesse modo:
+- arrastar navega;
+- o clique abre a ficha do país, bioma ou ponto, só para leitura;
+- `1`, `2` e `3` trocam a visão.
+
+O botão **Editar**, na barra de cima, liga o modo de edição, que é **um só
+para o mapa e o globo** (são duas vistas do mesmo corpo). Com ele ligado
+aparecem a doca de ferramentas, os campos das fichas, criar e excluir, mover
+pontos e os atalhos de pintura. Trocar de vista não muda o modo.
+
+No botão flutuante do canto inferior esquerdo (só editando; atalhos entre
+parênteses):
 
 - **Mover** (`M`): o padrão. Só arrasta o mapa.
 - **Selecionar** (`V`): o clique abre a ficha do que estiver embaixo.
@@ -310,11 +322,11 @@ qualquer zoom.
 
 #### Editar no globo
 
-O botão **Editar**, na barra do globo, deixa pintar direto na esfera. O globo
-abre espaço para o painel lateral (o que está armado e as fichas continuam à
-vista) e a doca de ferramentas aparece por cima dele. Valem os mesmos atalhos
-do mapa, além de mais dois gestos: o **botão direito** ou **Espaço + arrastar**
-giram o globo, e a roda do mouse aproxima.
+Com **Editar** ligado (o mesmo botão do mapa, na barra de cima), dá para
+pintar direto na esfera. O painel lateral fica sempre ao lado do globo, e a
+doca de ferramentas aparece por cima dele. Valem os mesmos atalhos do mapa,
+além de mais dois gestos: o **botão direito** ou **Espaço + arrastar** giram
+o globo, e a roda do mouse aproxima.
 
 - **Pincel** (`B`): um disco na esfera, do mesmo tamanho de chão que o pincel
   cobre no equador do mapa plano. O contorno dele aparece projetado na

@@ -24,6 +24,9 @@ interface ToolbarProps {
   onToggleErasing: () => void
   globe: boolean
   onToggleGlobe: () => void
+  /** Visualizacao x edicao: um modo so para o mapa e o globo. */
+  editing: boolean
+  onToggleEditing: () => void
   dirty: boolean
   status: string | null
   busy: boolean
@@ -104,14 +107,33 @@ export function Toolbar(props: ToolbarProps) {
         </svg>
       </button>
 
-      {props.activeLabel && (
+      <button
+        className={'edit-toggle' + (props.editing ? ' active' : '')}
+        aria-pressed={props.editing}
+        title={
+          props.editing
+            ? 'Voltar a so visualizar: navegar e ler as fichas'
+            : 'Editar: ferramentas, fichas e pontos (no mapa e no globo)'
+        }
+        onClick={props.onToggleEditing}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round">
+            <path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z" />
+            <path d="M14 8l3 3" />
+          </g>
+        </svg>
+        {props.editing ? 'Editando' : 'Editar'}
+      </button>
+
+      {props.editing && props.activeLabel && (
         <div className="active-paint" title="O que a ferramenta vai aplicar">
           <span className="dot" style={{ background: props.activeColor ?? '#888' }} />
           <span className="small">{props.activeLabel}</span>
         </div>
       )}
 
-      {props.canErase && (
+      {props.editing && props.canErase && (
         <button
           className={'chip' + (props.erasing ? ' active' : '')}
           title="Apagar em vez de pintar (E). O laco, o pincel e o balde e que marcam a area."
@@ -174,7 +196,7 @@ export function Toolbar(props: ToolbarProps) {
           <div className="menu" role="menu">
             <button
               role="menuitem"
-              disabled={!props.canUndo}
+              disabled={!props.canUndo || !props.editing}
               onClick={() => {
                 props.onUndo()
                 setMenuOpen(false)
@@ -202,7 +224,12 @@ export function Toolbar(props: ToolbarProps) {
             >
               <span>Exportar</span>
             </button>
-            <button role="menuitem" onClick={() => fileRef.current?.click()}>
+            <button
+              role="menuitem"
+              disabled={!props.editing}
+              title={props.editing ? undefined : 'Importar substitui o mundo: ligue Editar'}
+              onClick={() => fileRef.current?.click()}
+            >
               <span>Importar</span>
             </button>
 
