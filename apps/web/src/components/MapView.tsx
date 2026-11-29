@@ -42,6 +42,7 @@ import {
 import { traceCoast, traceLayer } from '../lib/trace'
 import { drawScene, toShape, type Scene, type Shape } from '../lib/vectorPaint'
 import { POI_TYPES } from '../lib/poiTypes'
+import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
 
 const MAX_SCALE = 12
@@ -127,6 +128,8 @@ interface MapViewProps {
   placingPoi: PoiType | null
   onPlacePoi: (x: number, y: number) => void
   onMovePoi: (id: string, x: number, y: number) => void
+  /** Editando, o ponto arrastado muda de lugar; visualizando, o arrasto navega. */
+  canMovePoi: boolean
   visiblePoiTypes: Set<PoiType>
   showPois: boolean
   showLabels: boolean
@@ -168,6 +171,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     placingPoi,
     onPlacePoi,
     onMovePoi,
+    canMovePoi,
     visiblePoiTypes,
     showPois,
     showLabels,
@@ -252,17 +256,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   }, [fit, size])
 
   /* ------------------------------------------------------------- pintura */
-  /**
-   * Cortar solta do dono o que pegar, sem precisar armar nada: age nos
-   * territorios (paises, mares, zonas) ou, com um bioma armado, nos biomas.
-   * O terreno nao se corta -- todo pixel e de algum material.
-   */
+  // Cortar solta do dono o que pegar, sem precisar armar nada (ver cutLayer).
   const cutting = tool === 'cut'
-  const targetLayer: PaintLayer = cutting
-    ? paintLayer === 'biome'
-      ? 'biome'
-      : 'territory'
-    : paintLayer
+  const targetLayer: PaintLayer = cutting ? cutLayer(paintLayer) : paintLayer
   const activeLayer =
     targetLayer === 'territory' ? territory : targetLayer === 'biome' ? biome : base.terrain
   // No terreno nao existe "apagar": todo pixel e de algum material.
@@ -275,8 +271,8 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     protect && !pintandoTerreno && activeSlot !== 0 && targetLayer === paintLayer ? activeSlot : null
   // O corte vale em qualquer fase: soltar o dono nao depende do chao.
   const allowed = cutting ? null : allowedProp
-  const areaTool = tool === 'lasso' || (cutting && cutMode === 'area')
-  const strokeTool = tool === 'brush' || (cutting && cutMode === 'line')
+  const areaTool = gestureOf(tool, cutMode) === 'area'
+  const strokeTool = gestureOf(tool, cutMode) === 'stroke'
 
   /* ----------------------------------------------------- textura composta */
   const repaintListeners = useRef(new Set<(rect: Rect | null) => void>())
@@ -693,6 +689,8 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
   const gesture = useRef({
     mode: 'idle' as 'idle' | 'pan' | 'lasso' | 'paint',
+    /** O gesto comecou num ponto: soltar sem arrastar nao troca a ficha dele. */
+    fromPoi: false,
     moved: false,
     startX: 0,
     startY: 0,
@@ -856,7 +854,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       return
     }
 
-    if (g.mode === 'pan' && !g.moved && event.button === 0) {
+    const fromPoi = g.fromPoi
+    g.fromPoi = false
+    if (g.mode === 'pan' && !g.moved && event.button === 0 && !fromPoi) {
       const { x, y } = toImage(event.clientX, event.clientY)
       if (placingPoi) {
         onPlacePoi(Math.round(x), Math.round(y))
@@ -940,8 +940,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
             poi={poi}
             viewport={viewport}
             selected={selection?.kind === 'poi' && selection.id === poi.id}
-            onSelect={() => onSelect({ kind: 'poi', id: poi.id })}
-            onDragStart={() => setDraggingPoi(poi.id)}
+            onPress={(event) => {
+              onSelect({ kind: 'poi', id: poi.id })
+              if (canMovePoi) {
+                event.stopPropagation()
+                setDraggingPoi(poi.id)
+              } else {
+                // O evento segue para o mapa, que navega se a mao arrastar.
+                gesture.current.fromPoi = true
+              }
+            }}
           />
         ))}
       </div>
@@ -962,11 +970,10 @@ interface PoiMarkerProps {
   poi: Poi
   viewport: Viewport
   selected: boolean
-  onSelect: () => void
-  onDragStart: () => void
+  onPress: (event: React.PointerEvent) => void
 }
 
-function PoiMarker({ poi, viewport, selected, onSelect, onDragStart }: PoiMarkerProps) {
+function PoiMarker({ poi, viewport, selected, onPress }: PoiMarkerProps) {
   const info = POI_TYPES[poi.type]
   return (
     <div
@@ -975,11 +982,7 @@ function PoiMarker({ poi, viewport, selected, onSelect, onDragStart }: PoiMarker
         left: poi.x * viewport.scale + viewport.x,
         top: poi.y * viewport.scale + viewport.y,
       }}
-      onPointerDown={(e) => {
-        e.stopPropagation()
-        onSelect()
-        onDragStart()
-      }}
+      onPointerDown={onPress}
     >
       <span className="poi-pin" style={{ background: info.color }}>
         <svg viewBox="0 0 24 24" aria-hidden="true">

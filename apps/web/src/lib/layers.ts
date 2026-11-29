@@ -1008,9 +1008,8 @@ export function medianPass(
   width: number,
   height: number,
   rect: Rect,
-  journal?: Journal,
-  /** So estes valores podem ceder (padrao: qualquer um). */
-  eligible: (value: number) => boolean = () => true,
+  /** So estes valores podem ceder. */
+  eligible: (value: number) => boolean,
 ): number {
   const x0 = Math.max(0, rect.x0)
   const y0 = Math.max(0, rect.y0)
@@ -1048,7 +1047,6 @@ export function medianPass(
       if (y > 0) look(at(x, y - 1))
       if (y < height - 1) look(at(x, y + 1))
       if (agree && seen >= 2 && first !== v) {
-        journal?.record(i, layer[i])
         layer[i] = first
         changed++
       }
@@ -1088,7 +1086,7 @@ export function cleanLayer(
   const valid = new Set(validSlots)
   const invalid = (v: number) => v !== 0 && !valid.has(v)
 
-  report.repaired = medianPass(layer, width, height, rectOf(0, 0, width - 1, height - 1), undefined, invalid)
+  report.repaired = medianPass(layer, width, height, rectOf(0, 0, width - 1, height - 1), invalid)
 
   const total = width * height
   const seen = new Uint8Array(total)
@@ -1134,7 +1132,7 @@ export function cleanLayer(
   // perdeu a ficha num import, e apagar em silencio seria pior.
   for (let i = 0; i < total; i++) {
     const slot = layer[i]
-    if (slot === 0 || valid.has(slot)) continue
+    if (!invalid(slot)) continue
     report.orphans.set(slot, (report.orphans.get(slot) ?? 0) + 1)
   }
   return report
@@ -1301,7 +1299,7 @@ export function seamShift(layer: Uint16Array, width: number, height: number, slo
       continue
     }
     run++
-    if (run > bestLen && run <= width) {
+    if (run > bestLen) {
       bestLen = run
       bestEnd = x
     }
@@ -1309,7 +1307,7 @@ export function seamShift(layer: Uint16Array, width: number, height: number, slo
   const wrapped = width - bestLen
   // So gira quando o ganho e grande: um imperio espalhado, que encolheria um
   // pouco, continua com a cara do mapa.
-  if (bestEnd < 0 || wrapped > plain * 0.75) return 0
+  if (wrapped > plain * 0.75) return 0
   return (bestEnd + 1) % width
 }
 

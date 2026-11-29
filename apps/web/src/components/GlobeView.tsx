@@ -19,6 +19,7 @@ import {
   stampSphericalStroke,
 } from '../lib/spherePaint'
 import type { PaintSession } from './MapView'
+import { gestureOf } from '../lib/tools'
 import { drawRingHalf, ringStops, type RingStop } from '../lib/rings'
 import { strokeOnSphere, toSphere, type SpherePolyline } from '../lib/globeLines'
 import { coastAlpha } from '../lib/vectorPaint'
@@ -55,6 +56,7 @@ interface GlobeViewProps {
   cutMode: CutMode
   /** Raio do pincel em pixels do mapa: no globo, o mesmo chao no equador. */
   brushSize: number
+  /** A tinta apaga de verdade (no terreno nao existe apagar). */
   erasing: boolean
   /** Abre uma pincelada na camada armada (null sem tinta). */
   beginStroke: () => PaintSession | null
@@ -456,8 +458,8 @@ export function GlobeView(props: GlobeViewProps) {
   const rho = (props.brushSize * Math.PI * 2) / base.width
   const cutting = props.tool === 'cut'
   /** O laco (ou o corte de area) e o traco (pincel ou racha). */
-  const areaTool = props.tool === 'lasso' || (cutting && props.cutMode === 'area')
-  const strokeTool = props.tool === 'brush' || (cutting && props.cutMode === 'line')
+  const areaTool = gestureOf(props.tool, props.cutMode) === 'area'
+  const strokeTool = gestureOf(props.tool, props.cutMode) === 'stroke'
   const showBrush = props.editing && strokeTool
   const brushColor = props.erasing || cutting ? '#ff9b8f' : '#ffe9b0'
   const liveNow = {
@@ -472,6 +474,7 @@ export function GlobeView(props: GlobeViewProps) {
     version,
     rho,
     showBrush,
+    cutting,
     editing: props.editing,
     brushColor,
   }
@@ -709,13 +712,13 @@ export function GlobeView(props: GlobeViewProps) {
         ctx.moveTo(lasso[0].x * dpr, lasso[0].y * dpr)
         for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x * dpr, lasso[i].y * dpr)
         ctx.closePath()
-        ctx.fillStyle = 'rgba(255,211,122,0.25)'
+        ctx.fillStyle = live.current.cutting ? 'rgba(255,120,110,0.25)' : 'rgba(255,211,122,0.25)'
         ctx.fill()
         ctx.strokeStyle = 'rgba(0,0,0,0.65)'
         ctx.lineWidth = 3 * dpr
         ctx.stroke()
         ctx.setLineDash([7 * dpr, 5 * dpr])
-        ctx.strokeStyle = '#ffe9b0'
+        ctx.strokeStyle = live.current.cutting ? '#ff9b8f' : '#ffe9b0'
         ctx.lineWidth = 1.5 * dpr
         ctx.stroke()
         ctx.restore()
@@ -964,7 +967,7 @@ export function GlobeView(props: GlobeViewProps) {
   }, [props.pois, showPois, sphere, rotation, base.width, base.height, radius, focusRoll])
 
   return (
-    <div className={'globe' + (props.editing ? ' globe--editing' : '')}>
+    <div className="globe">
       <div className="globe-bar">
         <strong>{props.world.name}</strong>
         <span className="muted small">

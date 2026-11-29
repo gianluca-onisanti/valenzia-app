@@ -1,4 +1,4 @@
-import type { Tool } from '../types'
+import type { CutMode, PaintLayer, Tool } from '../types'
 
 export interface ToolInfo {
   id: Tool
@@ -100,3 +100,22 @@ export const TOOLS: ToolInfo[] = [
 ]
 
 export const TOOL_BY_ID = new Map(TOOLS.map((t) => [t.id, t]))
+
+/**
+ * O gesto da ferramenta: uma volta (o laco e o corte de area), um traco (o
+ * pincel e a racha) ou nenhum (as outras). Mapa e globo leem daqui.
+ */
+export function gestureOf(tool: Tool, cutMode: CutMode): 'area' | 'stroke' | null {
+  if (tool === 'lasso' || (tool === 'cut' && cutMode === 'area')) return 'area'
+  if (tool === 'brush' || (tool === 'cut' && cutMode === 'line')) return 'stroke'
+  return null
+}
+
+/**
+ * O que o Cortar solta: os biomas, com um bioma armado; senao os territorios
+ * (paises, mares, zonas). O terreno nao se corta -- todo pixel e de algum
+ * material.
+ */
+export function cutLayer(paintLayer: PaintLayer): 'territory' | 'biome' {
+  return paintLayer === 'biome' ? 'biome' : 'territory'
+}

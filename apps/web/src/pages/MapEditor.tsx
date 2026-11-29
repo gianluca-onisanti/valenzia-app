@@ -11,6 +11,7 @@ import { MapView, type MapViewHandle, type SlotStats } from '../components/MapVi
 import { Sidebar } from '../components/Sidebar'
 import { Toolbar } from '../components/Toolbar'
 import { ToolDock, BRUSH_MAX, BRUSH_MIN } from '../components/ToolDock'
+import { cutLayer } from '../lib/tools'
 import { IsolatedView } from '../components/IsolatedView'
 import { GlobeView, type GlobeLines } from '../components/GlobeView'
 import { borderStroke, drawScene } from '../lib/vectorPaint'
@@ -231,11 +232,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   useEffect(() => {
     let cancelled = false
     /**
-     * Passa um pano nas camadas antes de usa-las. Ver cleanLayer: o PNG pode
-     * voltar do canvas com pixels trocados em um, e um pixel trocado aqui e um
-     * pais inteiro inventado num ponto perdido do mapa.
+     * Passa um pano nas camadas (ver cleanLayer: so valores que nao sao de
+     * ninguem, herdados de gravacoes antigas); diz o que achou e se algum
+     * pixel mudou de fato.
      */
-    /** Limpa as camadas; diz o que achou e se algum pixel mudou de fato. */
     function sweep(current: World): { note: string | null; changed: boolean } {
       const t = cleanLayer(
         layers.territory,
@@ -1177,9 +1177,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           territoryStats={territoryStats}
           onSelect={setSelection}
           onStrokeEnd={onStrokeEnd}
-          placingPoi={editing ? placingPoi : null}
+          placingPoi={placingPoi}
           onPlacePoi={placePoi}
-          onMovePoi={editing ? movePoi : () => {}}
+          onMovePoi={movePoi}
+          canMovePoi={editing}
           visiblePoiTypes={visiblePoiTypes}
           showPois={showPois}
           showLabels={showLabels}
@@ -1215,7 +1216,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             tool={tool}
             cutMode={cutMode}
             brushSize={brushSize}
-            erasing={erasing}
+            // No terreno nao ha apagar: o pincel do globo so fica vermelho
+            // quando a tinta de fato apaga.
+            erasing={erasing && activePaint.layer !== 'terrain'}
             beginStroke={() => mapRef.current?.beginStroke() ?? null}
             subscribeRepaint={(listener) => mapRef.current?.onRepaint(listener) ?? (() => {})}
             composeRaster={composeGlobeRaster}
@@ -1241,7 +1244,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             raised={globe}
             cutMode={cutMode}
             onCutMode={setCutMode}
-            cutTarget={activePaint.layer === 'biome' ? 'biome' : 'territory'}
+            cutTarget={cutLayer(activePaint.layer)}
           />
         )}
 
