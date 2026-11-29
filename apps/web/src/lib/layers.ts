@@ -1009,6 +1009,8 @@ export function medianPass(
   height: number,
   rect: Rect,
   journal?: Journal,
+  /** So estes valores podem ceder (padrao: qualquer um). */
+  eligible: (value: number) => boolean = () => true,
 ): number {
   const x0 = Math.max(0, rect.x0)
   const y0 = Math.max(0, rect.y0)
@@ -1032,6 +1034,7 @@ export function medianPass(
     for (let x = x0; x <= x1; x++) {
       const i = y * width + x
       const v = at(x, y)
+      if (!eligible(v)) continue
       let first = -1
       let agree = true
       let seen = 0
@@ -1057,17 +1060,22 @@ export function medianPass(
 /**
  * Tira a sujeira de uma camada recem-carregada.
  *
- * Um PNG que passa pelo canvas pode voltar com alguns pixels trocados em mais
- * ou menos um -- poucos, mas espalhados pelo mapa inteiro. Como o valor do
- * pixel aqui nao e cor e sim o numero do dono, um unico bit errado inventa um
- * pais no meio do oceano: a area fica errada, a caixa do territorio estoura
- * para o mapa todo e o recorte isolado vira uma chuva de pontinhos.
+ * Camadas gravadas por versoes antigas (que passavam o PNG pelo canvas do
+ * navegador) podem ter pixels com o canal G trocado em um: o slot 3 vira
+ * 259, um numero que nao e de ninguem. Como o valor do pixel e o numero do
+ * dono, um bit errado inventa um pais no meio do oceano.
  *
- * Dois passes resolvem:
- *  1. mediana de 1 pixel -- se os vizinhos concordam entre si e discordam do
- *     pixel, ele cede. Tira pinta solta e tapa furo de 1px dentro do pais.
- *  2. despeckle -- manchas menores que `minComponent` somem. Nenhum pincel
- *     desta ferramenta desenha algo tao pequeno.
+ * So valores **invalidos** (que nao sao de nenhuma entidade do mundo) sao
+ * mexidos -- a tinta de um pais que existe e trabalho de alguem, por menor
+ * que seja a mancha (uma ilhota pintada, a ponta de um laco):
+ *  1. mediana de 1 pixel -- um pixel invalido cujos vizinhos concordam vira
+ *     o valor deles.
+ *  2. despeckle -- manchas invalidas menores que `minComponent` somem.
+ * Manchas invalidas maiores ficam e sao so avisadas (orphans): pode ser
+ * trabalho de verdade que perdeu a ficha num import.
+ *
+ * Hoje o PNG e gravado e lido sem canvas (png.ts), entao isso so acha algo
+ * em camadas antigas -- uma vez, e salvar resolve.
  */
 export function cleanLayer(
   layer: Uint16Array,
@@ -1077,15 +1085,17 @@ export function cleanLayer(
   minComponent = 8,
 ): CleanReport {
   const report: CleanReport = { repaired: 0, removed: 0, orphans: new Map() }
+  const valid = new Set(validSlots)
+  const invalid = (v: number) => v !== 0 && !valid.has(v)
 
-  report.repaired = medianPass(layer, width, height, rectOf(0, 0, width - 1, height - 1))
+  report.repaired = medianPass(layer, width, height, rectOf(0, 0, width - 1, height - 1), undefined, invalid)
 
   const total = width * height
   const seen = new Uint8Array(total)
   const queue = new Int32Array(total)
   const members = new Int32Array(total)
   for (let start = 0; start < total; start++) {
-    if (layer[start] === 0 || seen[start]) continue
+    if (!invalid(layer[start]) || seen[start]) continue
     const slot = layer[start]
     let head = 0
     let tail = 0
@@ -1122,7 +1132,6 @@ export function cleanLayer(
 
   // Tinta sem dono: nao apaga, so avisa. Pode ser trabalho de verdade que
   // perdeu a ficha num import, e apagar em silencio seria pior.
-  const valid = new Set(validSlots)
   for (let i = 0; i < total; i++) {
     const slot = layer[i]
     if (slot === 0 || valid.has(slot)) continue

@@ -3,6 +3,7 @@ import { PHASE_BIT } from '@valenzia/shared'
 import {
   Journal,
   bucketFill,
+  cleanLayer,
   createMapBase,
   fillPolygon,
   measurePhases,
@@ -33,6 +34,39 @@ function smallWorld() {
 }
 
 const count = (layer: Uint16Array, value: number) => layer.filter((v) => v === value).length
+
+describe('faxina ao abrir', () => {
+  it('conserta so valores invalidos e deixa a tinta pequena de quem existe', () => {
+    const layer = new Uint16Array(16 * 16).fill(0)
+    // Pais 3 grande, com um pixel trocado em G+1 (3 -> 259) no meio.
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) layer[y * 16 + x] = 3
+    layer[3 * 16 + 3] = 259
+    // Uma ilhota legitima do pais 4: dois pixels soltos no mar.
+    layer[12 * 16 + 12] = 4
+    layer[12 * 16 + 13] = 4
+    // Um furo de 1px legitimo dentro do pais 3.
+    layer[5 * 16 + 5] = 0
+    // Respingo invalido no mar.
+    layer[14 * 16 + 2] = 260
+    const report = cleanLayer(layer, 16, 16, [3, 4])
+    expect(layer[3 * 16 + 3]).toBe(3) // reparado
+    expect(layer[14 * 16 + 2]).toBe(0) // respingo invalido some
+    expect(layer[12 * 16 + 12]).toBe(4) // ilhota fica
+    expect(layer[12 * 16 + 13]).toBe(4)
+    expect(layer[5 * 16 + 5]).toBe(0) // furo de verdade fica
+    expect(report.repaired + report.removed).toBe(2)
+  })
+
+  it('segunda abertura nao acha mais nada', () => {
+    const layer = new Uint16Array(64)
+    layer[9] = 2
+    layer[30] = 300
+    cleanLayer(layer, 8, 8, [2])
+    const again = cleanLayer(layer, 8, 8, [2])
+    expect(again.repaired + again.removed).toBe(0)
+    expect(layer[9]).toBe(2)
+  })
+})
 
 describe('balde num planeta', () => {
   function solid(width: number, height: number) {
