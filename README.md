@@ -308,8 +308,11 @@ a cara do mapa.
 
 O botão de globo mostra o corpo como esfera, e em volta dele o **sistema**:
 num planeta, as luas dele; numa lua, o planeta-mãe e as luas irmãs. As luas
-orbitam no plano do equador do planeta, e os vizinhos ficam sempre ao fundo:
-nunca tampam o corpo em foco. Clicar num vizinho abre o globo dele, e assim
+orbitam no plano do equador do planeta. Na metade da órbita voltada para a
+câmera, a lua passa **na frente** do planeta (e encobre os pontos dele); na
+outra metade, por trás. O planeta-mãe visto de uma lua fica sempre ao fundo,
+para não tampar a lua em foco, e com **Editar** ligado ninguém passa na
+frente de onde se pinta. Clicar num vizinho abre o globo dele, e assim
 dá para passear pelo sistema. O botão **Sistema** esconde os vizinhos, e
 **Fronteiras** liga e desliga as fronteiras e a costa na esfera (ligadas por
 padrão, como no mapa plano).

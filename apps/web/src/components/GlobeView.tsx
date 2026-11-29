@@ -470,6 +470,7 @@ export function GlobeView(props: GlobeViewProps) {
     version,
     rho,
     showBrush,
+    editing: props.editing,
     brushColor,
   }
   const live = useRef(liveNow)
@@ -488,6 +489,8 @@ export function GlobeView(props: GlobeViewProps) {
   /** A esfera de cada vizinho, guardada ate mudar de tamanho ou de inclinacao. */
   const spritesRef = useRef(new Map<string, { canvas: HTMLCanvasElement; key: string }>())
   const labelsRef = useRef(new Map<string, HTMLButtonElement>())
+  /** Os marcadores de pontos: uma lua que passa na frente os encobre. */
+  const poiRefs = useRef(new Map<string, HTMLButtonElement>())
 
   useEffect(() => {
     let raf = 0
@@ -607,11 +610,16 @@ export function GlobeView(props: GlobeViewProps) {
         ring(ctx, p.x, p.y, p.pr, p.c.body.rings, p.c.stops, sinLat, 'front', roll)
       }
 
-      // Os vizinhos estao longe: ficam sempre no fundo, atras do corpo em
-      // foco e dos aneis dele -- giram em volta, mas nunca tampam o que se
-      // esta olhando. Entre eles, o mais distante primeiro.
+      // Ordem de profundidade, do mais distante ao mais proximo. Uma lua na
+      // metade da orbita voltada para a camera (depth > 0) passa na frente
+      // do corpo em foco; na outra metade, por tras. Duas excecoes, de
+      // proposito: o planeta-mae (orbit 0, visto de uma lua) fica sempre no
+      // fundo -- e enorme e tamparia a lua que se esta olhando --, e com a
+      // edicao ligada ninguem passa na frente de onde se pinta.
+      const inFront = (p: (typeof placed)[number]) =>
+        !live.current.editing && p.c.orbit !== 0 && p.depth > 0
       ctx.clearRect(0, 0, canvas.width, canvas.height)
-      for (const p of placed) drawCompanion(p)
+      for (const p of placed) if (!inFront(p)) drawCompanion(p)
       ring(ctx, cx, cy, r, rings, focusStopsRef.current, sinLat, 'back', froll)
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'high'
@@ -638,6 +646,9 @@ export function GlobeView(props: GlobeViewProps) {
       }
 
       ring(ctx, cx, cy, r, rings, focusStopsRef.current, sinLat, 'front', froll)
+
+      // As luas do lado de ca da orbita, por cima do corpo e dos aneis dele.
+      for (const p of placed) if (inFront(p)) drawCompanion(p)
 
       // O pincel, projetado na esfera: perto da borda vira elipse, e mostra
       // exatamente o chao que vai pegar.
@@ -694,11 +705,24 @@ export function GlobeView(props: GlobeViewProps) {
         ctx.restore()
       }
 
+      // Os pontos do corpo sao elementos da pagina, por cima do desenho: os
+      // que caem atras de uma lua que passa na frente somem com ela.
+      const covers = placed
+        .filter((p) => p.onScreen && inFront(p))
+        .map((p) => ({ x: p.x / dpr, y: p.y / dpr, r: p.pr / dpr }))
+      for (const el of poiRefs.current.values()) {
+        const px = parseFloat(el.style.left)
+        const py = parseFloat(el.style.top)
+        const hidden = covers.some((c) => Math.hypot(px - c.x, py - c.y) < c.r)
+        el.style.visibility = hidden ? 'hidden' : ''
+      }
+
       // Os nomes acompanham os corpos; quem esta escondido atras do foco some.
       for (const p of placed) {
         const label = labelsRef.current.get(p.c.body.id)
         if (!label) continue
-        const hidden = !p.onScreen || Math.hypot(p.x - cx, p.y - cy) < r
+        // Atras do foco o nome some; na frente, acompanha a lua.
+        const hidden = !p.onScreen || (!inFront(p) && Math.hypot(p.x - cx, p.y - cy) < r)
         const hit = Math.max(14, (p.pr * 2) / dpr)
         label.style.display = hidden ? 'none' : ''
         label.style.left = p.x / dpr + 'px'
@@ -1016,6 +1040,10 @@ export function GlobeView(props: GlobeViewProps) {
         {marks.map((m) => (
           <button
             key={m.poi.id}
+            ref={(node) => {
+              if (node) poiRefs.current.set(m.poi.id, node)
+              else poiRefs.current.delete(m.poi.id)
+            }}
             className="globe-poi"
             style={{ left: m.x, top: m.y }}
             title={m.poi.name + ' - ' + POI_TYPES[m.poi.type].label}
