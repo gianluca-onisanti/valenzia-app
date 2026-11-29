@@ -159,6 +159,16 @@ No botão flutuante do canto inferior esquerdo (atalhos entre parênteses):
 - **Laço** (`L`): desenhe uma volta e solte. O miolo é pintado.
 - **Pincel** (`B`): pinta à mão livre. `[` e `]` mudam o tamanho, e o
   controle também aparece acima do botão.
+- **Cortar** (`C`): solta do dono o que for cortado, e aquilo vira área
+  livre. Não precisa armar nada. Age nos territórios (países, mares e
+  zonas) ou, com um bioma armado, nos biomas. Tem dois modos, acima do
+  botão:
+  - **Área**: desenhe uma volta, e o miolo é cortado.
+  - **Racha**: risque, e abre-se uma fenda com a largura do pincel. Serve
+    para partir um território em dois.
+
+  Com **Preservar** ligado e um território armado, só ele é cortado. Também
+  funciona no globo em edição.
 
 Escolher na barra lateral o que pintar (um país, bioma ou material, ou criar
 um novo) já arma o **laço**.

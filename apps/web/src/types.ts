@@ -22,7 +22,10 @@ export type {
 /** Qual camada a ferramenta esta pintando. */
 export type PaintLayer = 'territory' | 'biome' | 'terrain'
 
-export type Tool = 'move' | 'select' | 'bucket' | 'lasso' | 'brush'
+export type Tool = 'move' | 'select' | 'bucket' | 'lasso' | 'brush' | 'cut'
+
+/** Como a ferramenta Cortar corta: uma area (laco) ou uma racha (traco). */
+export type CutMode = 'area' | 'line'
 
 export interface Viewport {
   x: number

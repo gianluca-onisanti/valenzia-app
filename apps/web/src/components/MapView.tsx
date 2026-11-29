@@ -15,6 +15,7 @@ import type {
   Poi,
   PoiType,
   Rect,
+  CutMode,
   Selection,
   Tool,
   Viewport,
@@ -112,6 +113,8 @@ interface MapViewProps {
   erasing: boolean
   /** Em que fases a tinta pega: paises no solido, mares no liquido... */
   allowed: Stencil
+  /** Cortar: area (laco) ou racha (traco com o tamanho do pincel). */
+  cutMode: CutMode
   /** Raio do pincel, em pixels do mapa. */
   brushSize: number
   /** Preservar: a tinta so pega no vazio ou no que ja e do slot armado. */
@@ -154,7 +157,8 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     paintLayer,
     activeSlot,
     erasing,
-    allowed,
+    allowed: allowedProp,
+    cutMode,
     brushSize,
     protect,
     selection,
@@ -248,14 +252,31 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   }, [fit, size])
 
   /* ------------------------------------------------------------- pintura */
+  /**
+   * Cortar solta do dono o que pegar, sem precisar armar nada: age nos
+   * territorios (paises, mares, zonas) ou, com um bioma armado, nos biomas.
+   * O terreno nao se corta -- todo pixel e de algum material.
+   */
+  const cutting = tool === 'cut'
+  const targetLayer: PaintLayer = cutting
+    ? paintLayer === 'biome'
+      ? 'biome'
+      : 'territory'
+    : paintLayer
   const activeLayer =
-    paintLayer === 'territory' ? territory : paintLayer === 'biome' ? biome : base.terrain
+    targetLayer === 'territory' ? territory : targetLayer === 'biome' ? biome : base.terrain
   // No terreno nao existe "apagar": todo pixel e de algum material.
-  const pintandoTerreno = paintLayer === 'terrain'
-  const paintValue = erasing && !pintandoTerreno ? 0 : activeSlot
-  const temTinta = pintandoTerreno || erasing || activeSlot !== 0
-  // No terreno todo pixel e de alguem: proteger ali nao faz sentido.
-  const keep = protect && !pintandoTerreno && activeSlot !== 0 ? activeSlot : null
+  const pintandoTerreno = targetLayer === 'terrain'
+  const paintValue = cutting || (erasing && !pintandoTerreno) ? 0 : activeSlot
+  const temTinta = cutting || pintandoTerreno || erasing || activeSlot !== 0
+  // No terreno todo pixel e de alguem: proteger ali nao faz sentido. Cortando
+  // com Preservar, so o territorio armado (da mesma camada) e cortado.
+  const keep =
+    protect && !pintandoTerreno && activeSlot !== 0 && targetLayer === paintLayer ? activeSlot : null
+  // O corte vale em qualquer fase: soltar o dono nao depende do chao.
+  const allowed = cutting ? null : allowedProp
+  const areaTool = tool === 'lasso' || (cutting && cutMode === 'area')
+  const strokeTool = tool === 'brush' || (cutting && cutMode === 'line')
 
   /* ----------------------------------------------------- textura composta */
   const repaintListeners = useRef(new Set<(rect: Rect | null) => void>())
@@ -526,7 +547,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         ctx.lineTo(lasso[i].x * scale + x, lasso[i].y * scale + y)
       }
       ctx.closePath()
-      ctx.fillStyle = 'rgba(255,211,122,0.25)'
+      ctx.fillStyle = cutting ? 'rgba(255,120,110,0.25)' : 'rgba(255,211,122,0.25)'
       ctx.fill()
       ctx.strokeStyle = 'rgba(0,0,0,0.65)'
       ctx.lineWidth = 3
@@ -539,13 +560,13 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     }
 
     // O tamanho do pincel, no lugar onde ele vai encostar.
-    if (cursor && tool === 'brush' && temTinta && !placingPoi) {
+    if (cursor && strokeTool && temTinta && !placingPoi) {
       ctx.beginPath()
       ctx.arc(cursor.x * scale + x, cursor.y * scale + y, Math.max(2, brushSize * scale), 0, Math.PI * 2)
       ctx.strokeStyle = 'rgba(0,0,0,0.6)'
       ctx.lineWidth = 3
       ctx.stroke()
-      ctx.strokeStyle = erasing && !pintandoTerreno ? '#ff9b8f' : '#ffe9b0'
+      ctx.strokeStyle = cutting || (erasing && !pintandoTerreno) ? '#ff9b8f' : '#ffe9b0'
       ctx.lineWidth = 1.5
       ctx.stroke()
     }
@@ -685,7 +706,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
    * um Ctrl+Z desfazer tudo de uma vez.
    */
   const finishStroke = (journal: Journal, dirty: Rect | null) => {
-    const parts: { journal: Journal; layer: PaintLayer }[] = [{ journal, layer: paintLayer }]
+    const parts: { journal: Journal; layer: PaintLayer }[] = [{ journal, layer: targetLayer }]
     if (pintandoTerreno && dirty) {
       const area = padRect(dirty, 2, base)
       // Fecha a emenda com o terreno que ja existia: sem isso, um fio de agua
@@ -711,7 +732,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     const g = gesture.current
     ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
     const armed = event.button === 0 && !placingPoi
-    const wantsLasso = armed && tool === 'lasso' && temTinta
+    const wantsLasso = armed && areaTool && temTinta
 
     if (wantsLasso) {
       g.mode = 'lasso'
@@ -719,7 +740,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       return
     }
 
-    if (armed && tool === 'brush' && temTinta) {
+    if (armed && strokeTool && temTinta) {
       g.mode = 'paint'
       const point = toImage(event.clientX, event.clientY)
       const journal = new Journal()
@@ -889,9 +910,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   )
 
   const cursorStyle =
-    placingPoi || tool === 'lasso'
+    placingPoi || areaTool
       ? 'crosshair'
-      : tool === 'brush' && temTinta
+      : strokeTool && temTinta
         ? 'none'
       : tool === 'bucket'
         ? 'cell'

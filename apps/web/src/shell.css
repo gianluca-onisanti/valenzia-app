@@ -707,6 +707,10 @@ a.sector:hover {
   margin-left: 4px;
 }
 
+.dock-cut-label {
+  padding: 0 8px 0 9px;
+}
+
 a.chip {
   color: var(--text);
   text-decoration: none;

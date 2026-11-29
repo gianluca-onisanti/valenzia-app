@@ -70,6 +70,19 @@ export const TOOLS: ToolInfo[] = [
     ),
   },
   {
+    id: 'cut',
+    label: 'Cortar',
+    hint: 'Solta do dono o que for cortado: a area (ou a racha) vira terra livre',
+    shortcut: 'C',
+    icon: (
+      <g {...stroke}>
+        <circle cx="6.5" cy="17.5" r="2.6" />
+        <circle cx="17.5" cy="17.5" r="2.6" />
+        <path d="M8.4 15.6L18 4M15.6 15.6L6 4" />
+      </g>
+    ),
+  },
+  {
     id: 'brush',
     label: 'Pincel',
     hint: 'Pinta a mao livre. [ e ] mudam o tamanho',

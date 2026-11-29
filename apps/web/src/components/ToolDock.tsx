@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Tool } from '../types'
+import type { CutMode, Tool } from '../types'
 import { TOOLS, TOOL_BY_ID } from '../lib/tools'
 
 interface ToolDockProps {
@@ -13,10 +13,14 @@ interface ToolDockProps {
   onProtect: (on: boolean) => void
   /** Sobe um pouco: por cima do globo, para nao cobrir o rodape dele. */
   raised?: boolean
+  cutMode: CutMode
+  onCutMode: (mode: CutMode) => void
+  /** O que o corte solta: territorios ou biomas. */
+  cutTarget: 'territory' | 'biome'
 }
 
 /** Ferramentas que pintam area: e nelas que a protecao faz diferenca. */
-const PAINTING: Tool[] = ['lasso', 'brush', 'bucket']
+const PAINTING: Tool[] = ['lasso', 'brush', 'bucket', 'cut']
 
 export const BRUSH_MIN = 1
 export const BRUSH_MAX = 160
@@ -35,6 +39,9 @@ export function ToolDock({
   protect,
   onProtect,
   raised = false,
+  cutMode,
+  onCutMode,
+  cutTarget,
 }: ToolDockProps) {
   const [open, setOpen] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
@@ -120,9 +127,44 @@ export function ToolDock({
         </div>
       )}
 
-      {!open && tool === 'brush' && (
+      {!open && tool === 'cut' && (
+        <div
+          className="dock-protect"
+          role="radiogroup"
+          aria-label="Como cortar"
+          title={
+            'Corta ' +
+            (cutTarget === 'biome' ? 'biomas' : 'territorios (paises, mares, zonas)') +
+            ': o que for cortado vira area livre'
+          }
+        >
+          <span className="small muted dock-cut-label">
+            Cortar {cutTarget === 'biome' ? 'biomas' : 'territorios'}
+          </span>
+          <button
+            role="radio"
+            aria-checked={cutMode === 'area'}
+            className={cutMode === 'area' ? 'active' : ''}
+            onClick={() => onCutMode('area')}
+            title="Desenhe uma volta: o miolo vira area livre"
+          >
+            Area
+          </button>
+          <button
+            role="radio"
+            aria-checked={cutMode === 'line'}
+            className={cutMode === 'line' ? 'active' : ''}
+            onClick={() => onCutMode('line')}
+            title="Risque: abre uma racha da largura do pincel ([ e ])"
+          >
+            Racha
+          </button>
+        </div>
+      )}
+
+      {!open && (tool === 'brush' || (tool === 'cut' && cutMode === 'line')) && (
         <label className="dock-size" title="Tamanho do pincel ([ e ])">
-          <span className="small muted">Pincel</span>
+          <span className="small muted">{tool === 'cut' ? 'Racha' : 'Pincel'}</span>
           <input
             type="range"
             min={BRUSH_MIN}

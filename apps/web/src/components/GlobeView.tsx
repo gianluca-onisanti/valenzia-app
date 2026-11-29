@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BodyMeta, BodySummary, RingSpec } from '@valenzia/shared'
-import type { Poi, Rect, Tool, World } from '../types'
+import type { CutMode, Poi, Rect, Tool, World } from '../types'
 import { bucketFill, type MapBase } from '../lib/layers'
 import {
   clampLat,
@@ -52,6 +52,8 @@ interface GlobeViewProps {
   editing: boolean
   onEditing: (on: boolean) => void
   tool: Tool
+  /** Cortar: area (laco) ou racha (traco). */
+  cutMode: CutMode
   /** Raio do pincel em pixels do mapa: no globo, o mesmo chao no equador. */
   brushSize: number
   erasing: boolean
@@ -66,7 +68,7 @@ interface GlobeViewProps {
 }
 
 /** Ferramentas que pintam arrastando; o balde pinta no clique, e o resto gira. */
-const PAINT_TOOLS: Tool[] = ['brush', 'lasso']
+const PAINT_TOOLS: Tool[] = ['brush', 'lasso', 'cut']
 
 /** Os contornos do mapa plano que o globo risca por cima da pele. */
 export interface GlobeLines {
@@ -451,8 +453,12 @@ export function GlobeView(props: GlobeViewProps) {
   const version = props.version
   /** Raio angular do pincel: o mesmo chao que ele cobre no equador do mapa plano. */
   const rho = (props.brushSize * Math.PI * 2) / base.width
-  const showBrush = props.editing && props.tool === 'brush'
-  const brushColor = props.erasing ? '#ff9b8f' : '#ffe9b0'
+  const cutting = props.tool === 'cut'
+  /** O laco (ou o corte de area) e o traco (pincel ou racha). */
+  const areaTool = props.tool === 'lasso' || (cutting && props.cutMode === 'area')
+  const strokeTool = props.tool === 'brush' || (cutting && props.cutMode === 'line')
+  const showBrush = props.editing && strokeTool
+  const brushColor = props.erasing || cutting ? '#ff9b8f' : '#ffe9b0'
   const liveNow = {
     rotation,
     sphere,
@@ -778,7 +784,7 @@ export function GlobeView(props: GlobeViewProps) {
   const onPointerDown = (event: React.PointerEvent) => {
     ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
     setSpinning(false)
-    if (paints && event.button === 0 && !spaceRef.current && props.tool === 'lasso') {
+    if (paints && event.button === 0 && !spaceRef.current && areaTool) {
       lassoRef.current = [stagePoint(event)]
       return
     }

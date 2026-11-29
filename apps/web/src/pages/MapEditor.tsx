@@ -68,6 +68,7 @@ import type {
   Territory,
   TerritoryKind,
   Tool,
+  CutMode,
   World,
 } from '../types'
 
@@ -157,6 +158,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   // Mover e o padrao: so navega, nao altera nada do mundo por acidente.
   const [tool, setTool] = useState<Tool>('move')
   const [brushSize, setBrushSize] = useState(12)
+  const [cutMode, setCutMode] = useState<CutMode>('area')
   // Preservar vizinhos: lembrado neste navegador, porque e um jeito de
   // trabalhar (desenhar o mapa do zero x mexer no meio de uma campanha).
   const [protect, setProtect] = useState(() => localStorage.getItem(PROTECT_KEY) === '1')
@@ -954,6 +956,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (event.key === 'g') setTool('bucket')
       if (event.key === 'l') setTool('lasso')
+      if (event.key === 'c') setTool('cut')
       if (event.key === 'b') setTool('brush')
       if (event.key === 'v') setTool('select')
       if (event.key === 'm') setTool('move')
@@ -1159,6 +1162,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           paintLayer={activePaint.layer}
           activeSlot={activePaint.slot}
           allowed={stencil}
+          cutMode={cutMode}
           brushSize={brushSize}
           protect={protect}
           erasing={erasing}
@@ -1205,6 +1209,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             editing={globeEditing}
             onEditing={setGlobeEditing}
             tool={tool}
+            cutMode={cutMode}
             brushSize={brushSize}
             erasing={erasing}
             beginStroke={() => mapRef.current?.beginStroke() ?? null}
@@ -1221,10 +1226,18 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             onTool={setTool}
             brushSize={brushSize}
             onBrushSize={setBrushSize}
-            protectLayer={activePaint.layer === 'terrain' ? null : activePaint.layer}
+            // Cortando sem nada armado, Preservar nao teria a quem preservar.
+            protectLayer={
+              activePaint.layer === 'terrain' || (tool === 'cut' && activePaint.slot === 0)
+                ? null
+                : activePaint.layer
+            }
             protect={protect}
             onProtect={setProtect}
             raised={globe}
+            cutMode={cutMode}
+            onCutMode={setCutMode}
+            cutTarget={activePaint.layer === 'biome' ? 'biome' : 'territory'}
           />
         )}
 
