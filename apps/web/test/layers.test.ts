@@ -15,6 +15,7 @@ import {
   stampDisc,
   syncPhases,
   terrainSpecks,
+  territorySlivers,
 } from '../src/lib/layers'
 import { toSphere } from '../src/lib/globeLines'
 
@@ -313,6 +314,56 @@ describe('terrainSpecks', () => {
   it('nao apaga o que e maior que o limite', () => {
     const t = make()
     expect(terrainSpecks(t, W, H, 1).count).toBe(1)
+  })
+})
+
+describe('fiapos sem dono', () => {
+  const solid = PHASE_BIT.solid
+  const bitOf = (slot: number) => (slot === 9 ? PHASE_BIT.liquid : solid)
+
+  it('preenche a franja colada no pais e divide o fiapo entre dois vizinhos', () => {
+    const base = smallWorld()
+    const territory = new Uint16Array(64)
+    // Terra x 4..6. Pais 1 em cima, pais 2 embaixo, uma linha sem dono no meio
+    // (y = 3) e uma coluna sem dono na costa (x = 4) da metade de cima.
+    for (let y = 0; y < 8; y++) {
+      for (let x = 4; x <= 6; x++) territory[y * 8 + x] = y < 3 ? 1 : y > 3 ? 2 : 0
+    }
+    territory[0 * 8 + 4] = 0
+    territory[1 * 8 + 4] = 0
+    const counted = territorySlivers(territory, base, 64, bitOf)
+    // Dois fiapos: a costa (separada pelo pais 1) e a linha do meio.
+    expect(counted.count).toBe(2)
+    expect(counted.pixels).toBe(5)
+    const journal = new Journal()
+    const fixed = territorySlivers(territory, base, 64, bitOf, { journal })
+    expect(fixed.pixels).toBe(5)
+    // Nada de terra sem dono; o mar continua sem pais.
+    for (let i = 0; i < 64; i++) {
+      if (base.terrain[i] === 1) expect(territory[i]).not.toBe(0)
+      else expect(territory[i]).toBe(0)
+    }
+    expect(territory[0 * 8 + 4]).toBe(1)
+    journal.revert(territory)
+    expect(territory[3 * 8 + 5]).toBe(0)
+  })
+
+  it('ilha solta e pedaco grande ficam como estao', () => {
+    const base = smallWorld()
+    const territory = new Uint16Array(64)
+    // So a linha de cima e pais: o resto da terra e um pedaco grande.
+    for (let x = 4; x <= 6; x++) territory[x] = 1
+    expect(territorySlivers(territory, base, 8, bitOf).count).toBe(0)
+    // Sem vizinho nenhum (ilha de ninguem): nao conta, de qualquer tamanho.
+    expect(territorySlivers(new Uint16Array(64), base, 64, bitOf).count).toBe(0)
+  })
+
+  it('mar nao cresce em terra', () => {
+    const base = smallWorld()
+    const territory = new Uint16Array(64)
+    // Todo o mar e do mar 9; a terra toda sem dono encosta nele.
+    for (let y = 0; y < 8; y++) for (let x = 0; x <= 3; x++) territory[y * 8 + x] = 9
+    expect(territorySlivers(territory, base, 64, bitOf).count).toBe(0)
   })
 })
 

@@ -1103,6 +1103,122 @@ export function cleanLayer(
   return report
 }
 
+/* ------------------------------------------------------- fiapos sem dono */
+
+export interface SliverReport {
+  /** Quantos pedacos sem dono encostados em territorio cabem no limite. */
+  count: number
+  pixels: number
+  rect: Rect | null
+}
+
+/**
+ * Fiapos: pedacos pequenos de chao sem territorio, colados em um territorio
+ * da mesma fase -- a franja que o laco nao pegou na costa, o pixel esquecido
+ * entre dois paises. Ilha solta (sem vizinho) nao conta: pode ser terra de
+ * ninguem de proposito.
+ *
+ * Com `fix`, cada pixel do fiapo vira o territorio mais perto (crescendo a
+ * partir das bordas), entao um fiapo entre dois paises se divide entre eles.
+ * `bitOf` diz a fase de cada slot: pais so cresce no solido, mar no liquido.
+ */
+export function territorySlivers(
+  territory: Uint16Array,
+  base: MapBase,
+  maxSize: number,
+  bitOf: (slot: number) => number,
+  fix?: { journal: Journal },
+): SliverReport {
+  const { width, height, terrain, phaseBit } = base
+  const total = width * height
+  const seen = new Uint8Array(total)
+  const queue = new Int32Array(total)
+  // So quem conserta precisa saber o dono de cada pixel.
+  const owner = fix ? new Uint16Array(total) : null
+  const report: SliverReport = { count: 0, pixels: 0, rect: null }
+  const around = new Int32Array(4)
+  const neighbors = (p: number) => {
+    const x = p % width
+    around[0] = p - x + (x === 0 ? width - 1 : x - 1)
+    around[1] = p - x + (x === width - 1 ? 0 : x + 1)
+    around[2] = p >= width ? p - width : -1
+    around[3] = p + width < total ? p + width : -1
+    return around
+  }
+
+  for (let start = 0; start < total; start++) {
+    if (seen[start] || territory[start] !== 0) continue
+    const bit = phaseBit[terrain[start]]
+    if (!bit) continue
+    // O pedaco inteiro (mesma fase, sem dono), ate passar do limite.
+    let tail = 0
+    queue[tail++] = start
+    seen[start] = 1
+    let touches = false
+    for (let head = 0; head < tail; head++) {
+      for (const n of neighbors(queue[head])) {
+        if (n < 0) continue
+        const slot = territory[n]
+        if (slot !== 0) {
+          if (bitOf(slot) === bit) touches = true
+          continue
+        }
+        if (seen[n] || phaseBit[terrain[n]] !== bit) continue
+        seen[n] = 1
+        queue[tail++] = n
+      }
+    }
+    if (tail > maxSize || !touches) continue
+    report.count++
+    report.pixels += tail
+    if (!fix || !owner) continue
+
+    // Cresce a partir dos pixels colados num territorio: cada um pega o
+    // vizinho de mesma fase, e passa adiante para os de dentro.
+    const size = tail
+    let head = size
+    for (let q = 0; q < size; q++) {
+      const p = queue[q]
+      for (const n of neighbors(p)) {
+        if (n < 0) continue
+        const slot = territory[n]
+        if (slot !== 0 && bitOf(slot) === bit) {
+          owner[p] = slot
+          queue[tail++] = p
+          break
+        }
+      }
+    }
+    const inside = new Set<number>()
+    for (let q = 0; q < size; q++) inside.add(queue[q])
+    while (head < tail) {
+      const p = queue[head++]
+      for (const n of neighbors(p)) {
+        if (n < 0 || owner[n] !== 0 || !inside.has(n)) continue
+        owner[n] = owner[p]
+        queue[tail++] = n
+      }
+    }
+    for (let q = 0; q < size; q++) {
+      const p = queue[q]
+      if (!owner[p]) continue
+      fix.journal.record(p, territory[p])
+      territory[p] = owner[p]
+      const x = p % width
+      const y = (p - x) / width
+      const r = report.rect
+      if (!r) report.rect = rectOf(x, y, x, y)
+      else {
+        if (x < r.x0) r.x0 = x
+        if (x > r.x1) r.x1 = x
+        if (y < r.y0) r.y0 = y
+        if (y > r.y1) r.y1 = y
+      }
+    }
+  }
+  return report
+}
+
 /* ---------------------------------------------------- manchas do terreno */
 
 export interface SpeckReport {

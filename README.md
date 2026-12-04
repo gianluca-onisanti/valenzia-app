@@ -246,6 +246,13 @@ material que mais a cerca. A contagem aparece antes de limpar, e dá para
 desfazer. Mapas extraídos de imagem costumam trazer dezenas delas, que na
 esfera, com a costa ligada, viram pontinhos escuros.
 
+Na aba **Países**, editando, um aviso aparece quando há **fiapos**: pedaços
+de terra sem dono, de até 64 px, colados num país. São a franja da costa que
+o laço não pegou ou o pixel esquecido entre dois vizinhos. **Preencher**
+entrega cada pixel ao país mais perto, então um fiapo entre dois países se
+divide entre eles. Uma ilha solta, sem país encostado, fica como está, porque
+pode ser terra de ninguém de propósito. Dá para desfazer.
+
 ### Projeção: equirretangular e Mercator
 
 Todo mapa é **guardado em equirretangular**: cada linha do PNG é uma

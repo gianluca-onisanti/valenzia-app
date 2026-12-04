@@ -722,6 +722,23 @@ kbd {
   line-height: 1.5;
 }
 
+/* Aviso de fiapos sem dono, acima da lista de paises. */
+.sliver-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+}
+
+.sliver-note p {
+  margin: 0;
+  flex: 1;
+  line-height: 1.4;
+}
+
 .section-title {
   margin: 0 0 8px;
   font-size: 11px;

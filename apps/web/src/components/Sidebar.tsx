@@ -21,7 +21,7 @@ import type {
 } from '../types'
 import type { SlotStats } from './MapView'
 import { ColorInput, RangeInput } from './DeferredInput'
-import type { PhaseTotals, SpeckReport } from '../lib/layers'
+import type { PhaseTotals, SliverReport, SpeckReport } from '../lib/layers'
 import { BIOMES, BIOME_TYPES } from '../lib/biomes'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 
@@ -89,6 +89,9 @@ interface SidebarProps {
   /** Manchas do terreno com ate `maxSize` pixels: contar e limpar. */
   onCountSpecks: (maxSize: number) => SpeckReport
   onCleanSpecks: (maxSize: number) => SpeckReport
+  /** Chao sem dono colado num territorio: contar e preencher com o vizinho. */
+  onCountSlivers: () => SliverReport
+  onFillSlivers: () => SliverReport
   placingPoi: PoiType | null
   onPlacingPoi: (type: PoiType | null) => void
   visiblePoiTypes: Set<PoiType>
@@ -158,6 +161,7 @@ function ListPanel(props: SidebarProps) {
         {list.length === 0 && (
           <p className="muted small hint">{props.editing ? KIND_HINT[kind] : 'Nenhum ainda.'}</p>
         )}
+        {props.editing && kind === 'country' && <SliverFiller {...props} />}
         <ul className="list">
           {list.map((entity) => {
             const stats = props.territoryStats.get(entity.slot)
@@ -384,6 +388,49 @@ function TerrainTab(props: SidebarProps) {
         </>
       )}
     </>
+  )
+}
+
+/**
+ * Fiapos de terra sem dono colados num pais: a franja que o laco nao pegou.
+ * So aparece quando ha algum; um clique entrega cada pixel ao pais mais perto.
+ */
+function SliverFiller(props: SidebarProps) {
+  const [report, setReport] = useState<SliverReport | null>(null)
+  const [done, setDone] = useState<string | null>(null)
+  const { onCountSlivers, territoryStats } = props
+
+  // Reconta quando a pintura assenta (as estatisticas sao refeitas).
+  useEffect(() => {
+    const id = window.setTimeout(() => setReport(onCountSlivers()), 150)
+    return () => window.clearTimeout(id)
+  }, [onCountSlivers, territoryStats])
+
+  if (done) return <p className="muted small hint">{done}</p>
+  if (!report || report.count === 0) return null
+  return (
+    <div className="sliver-note">
+      <p className="muted small">
+        {report.count.toLocaleString('pt-BR')}{' '}
+        {report.count === 1 ? 'fiapo de terra sem dono' : 'fiapos de terra sem dono'} colados em
+        paises ({report.pixels.toLocaleString('pt-BR')} px).
+      </p>
+      <button
+        className="button"
+        title="Cada pixel vai para o pais mais perto. Da para desfazer."
+        onClick={() => {
+          const r = props.onFillSlivers()
+          setDone(
+            r.count.toLocaleString('pt-BR') +
+              (r.count === 1 ? ' fiapo preenchido.' : ' fiapos preenchidos.') +
+              ' Ctrl+Z desfaz.',
+          )
+          window.setTimeout(() => setDone(null), 6000)
+        }}
+      >
+        Preencher
+      </button>
+    </div>
   )
 }
 

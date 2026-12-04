@@ -35,6 +35,7 @@ import {
   rectOf,
   replaceValue,
   terrainSpecks,
+  territorySlivers,
   syncPhases,
   unionRect,
   type Palette,
@@ -75,6 +76,8 @@ import type {
 
 /** Teto de memoria do desfazer; um balde grande sozinho ja pesa megabytes. */
 const HISTORY_BUDGET = 120 * 1024 * 1024
+/** Fiapo e chao sem dono colado num territorio com ate tantos pixels. */
+const SLIVER_MAX = 64
 /** Teto da textura do globo, em pixels (~64 MB de RGBA). */
 const GLOBE_TEXTURE_PIXELS = 4096 * 2048 * 2
 /** Largura da previa do atlas. */
@@ -782,6 +785,32 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     [base, world.territories, reconcileAll, pushHistory, scheduleStats],
   )
 
+  /** Fiapos de chao sem dono colados num territorio, ate este tamanho. */
+  const sliverArgs = useCallback(() => {
+    const bits = new Map(
+      world.territories.map((t) => [t.slot, PHASE_BIT[TERRITORY_PHASE[t.kind]]]),
+    )
+    return (slot: number) => bits.get(slot) ?? 0
+  }, [world.territories])
+
+  const countSlivers = useCallback(
+    () => territorySlivers(layers.territory, base, SLIVER_MAX, sliverArgs()),
+    [layers, base, sliverArgs],
+  )
+
+  /** Cada fiapo vira o territorio mais perto; um passo so no desfazer. */
+  const fillSlivers = useCallback(() => {
+    const journal = new Journal()
+    const report = territorySlivers(layers.territory, base, SLIVER_MAX, sliverArgs(), { journal })
+    if (journal.size === 0) return report
+    pushHistory([{ journal, layer: 'territory' }])
+    setDirty(true)
+    mapRef.current?.repaint(report.rect)
+    scheduleStats()
+    scheduleDraft(world)
+    return report
+  }, [layers, base, sliverArgs, pushHistory, scheduleStats, scheduleDraft, world])
+
   /* --------------------------------------------------------------- pontos */
   const placePoi = useCallback(
     (x: number, y: number) => {
@@ -1263,6 +1292,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           phaseTotals={phaseTotals}
           onSelect={setSelection}
           onCountSpecks={countSpecks}
+          onCountSlivers={countSlivers}
+          onFillSlivers={fillSlivers}
           onCleanSpecks={cleanSpecks}
           onPaintWith={(layer, slot) => {
             setActivePaint({ layer, slot })
