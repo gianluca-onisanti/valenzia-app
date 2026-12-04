@@ -142,14 +142,82 @@ function tabsFor(world: World): Tab[] {
   return tabs
 }
 
+/** Sem acento e sem caixa: "ozeria" acha "Ozéria". */
+function fold(text: string): string {
+  return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim()
+}
+
+type SortOrder = 'area' | 'nome' | 'recente'
+const SORT_LABEL: Record<SortOrder, string> = { area: 'Maior', nome: 'A–Z', recente: 'Recente' }
+const SORT_KEY = 'valenzia:ordem-lista'
+/** Lista curta nao precisa de busca. */
+const SEARCH_FROM = 8
+
+function readSort(): SortOrder {
+  const saved = localStorage.getItem(SORT_KEY)
+  return saved === 'nome' || saved === 'recente' ? saved : 'area'
+}
+
+/** Campo de busca da lista, com a contagem do que sobrou. */
+function ListSearch(props: {
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+  shown: number
+  total: number
+}) {
+  return (
+    <div className="list-search">
+      <input
+        type="search"
+        value={props.value}
+        placeholder={props.placeholder}
+        aria-label={props.placeholder}
+        onChange={(e) => props.onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') props.onChange('')
+        }}
+      />
+      {props.value && (
+        <span className="muted small">
+          {props.shown} de {props.total}
+        </span>
+      )}
+    </div>
+  )
+}
+
 function ListPanel(props: SidebarProps) {
   const { world, activePaint } = props
   const tabs = tabsFor(world)
   const [chosen, setTab] = useState<Tab>(tabs[0])
   const tab = tabs.includes(chosen) ? chosen : tabs[0]
+  const [query, setQuery] = useState('')
+  const [sort, setSortState] = useState<SortOrder>(readSort)
+  const setSort = (order: SortOrder) => {
+    setSortState(order)
+    localStorage.setItem(SORT_KEY, order)
+  }
+  const needle = fold(query)
+
+  // Pontos: a busca acha pelo nome do ponto ou do pais em que ele esta.
+  const shownPois = world.pois
+    .map((poi) => ({
+      poi,
+      owner: world.territories.find((t) => t.slot === props.poiOwners.get(poi.id)),
+    }))
+    .filter(
+      ({ poi, owner }) =>
+        !needle || fold(poi.name).includes(needle) || (owner && fold(owner.name).includes(needle)),
+    )
 
   const territoryList = (kind: TerritoryKind) => {
-    const list = world.territories.filter((t) => t.kind === kind)
+    const all = world.territories.filter((t) => t.kind === kind)
+    const list = all.filter((t) => !needle || fold(t.name).includes(needle))
+    const areaOf = (t: Territory) => props.territoryStats.get(t.slot)?.km2 ?? 0
+    if (sort === 'area') list.sort((a, b) => areaOf(b) - areaOf(a))
+    else if (sort === 'nome') list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    else list.reverse()
     const whole = props.phaseTotals.km2[TERRITORY_PHASE[kind]]
     return (
       <>
@@ -158,10 +226,36 @@ function ListPanel(props: SidebarProps) {
             + {KIND_LABEL[kind].new}
           </button>
         )}
-        {list.length === 0 && (
+        {all.length === 0 && (
           <p className="muted small hint">{props.editing ? KIND_HINT[kind] : 'Nenhum ainda.'}</p>
         )}
         {props.editing && kind === 'country' && <SliverFiller {...props} />}
+        {all.length >= SEARCH_FROM && (
+          <>
+            <ListSearch
+              value={query}
+              onChange={setQuery}
+              placeholder={'Buscar ' + KIND_LABEL[kind].many.toLowerCase()}
+              shown={list.length}
+              total={all.length}
+            />
+            <div className="segmented list-sort" role="group" aria-label="Ordem da lista">
+              {(Object.keys(SORT_LABEL) as SortOrder[]).map((order) => (
+                <button
+                  key={order}
+                  className={sort === order ? 'active' : ''}
+                  aria-pressed={sort === order}
+                  onClick={() => setSort(order)}
+                >
+                  {SORT_LABEL[order]}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {needle && list.length === 0 && (
+          <p className="muted small hint">Nada com "{query.trim()}".</p>
+        )}
         <ul className="list">
           {list.map((entity) => {
             const stats = props.territoryStats.get(entity.slot)
@@ -197,7 +291,14 @@ function ListPanel(props: SidebarProps) {
     <aside className="panel">
       <nav className="tabs">
         {tabs.map((t) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
+          <button
+            key={t}
+            className={tab === t ? 'active' : ''}
+            onClick={() => {
+              setTab(t)
+              setQuery('')
+            }}
+          >
             {TAB_LABEL[t]}
           </button>
         ))}
@@ -296,11 +397,20 @@ function ListPanel(props: SidebarProps) {
               ))}
             </div>
 
+            {world.pois.length >= SEARCH_FROM && (
+              <ListSearch
+                value={query}
+                onChange={setQuery}
+                placeholder="Buscar pontos ou pais"
+                shown={shownPois.length}
+                total={world.pois.length}
+              />
+            )}
+            {needle && shownPois.length === 0 && (
+              <p className="muted small hint">Nada com "{query.trim()}".</p>
+            )}
             <ul className="list">
-              {world.pois.map((poi) => {
-                const owner = world.territories.find(
-                  (t) => t.slot === props.poiOwners.get(poi.id),
-                )
+              {shownPois.map(({ poi, owner }) => {
                 return (
                   <li key={poi.id}>
                     <button

@@ -767,6 +767,42 @@ kbd {
   letter-spacing: 0.06em;
 }
 
+/* Busca e ordem das listas longas (paises, pontos). */
+.list-search {
+  position: relative;
+  margin: 10px 0 8px;
+}
+
+.list-search input {
+  width: 100%;
+  background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+
+.list-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.list-search span {
+  position: absolute;
+  right: 30px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.list-sort {
+  display: flex;
+  margin-bottom: 8px;
+}
+
+.list-sort button {
+  flex: 1;
+}
+
 .list {
   list-style: none;
   margin: 0;

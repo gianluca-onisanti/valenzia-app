@@ -228,6 +228,12 @@ As abas aparecem conforme o corpo:
 O painel tem dois níveis, a lista ou a ficha do item escolhido, e a seta no
 topo da ficha volta para a lista.
 
+Com 8 itens ou mais, a lista ganha **busca** e **ordem**:
+- a busca ignora acentos ("ozeria" acha Ozéria) e o Esc limpa o campo;
+- a ordem pode ser Maior (padrão), A–Z ou Recente, e fica lembrada no
+  navegador;
+- na aba Pontos, a busca também acha os pontos pelo país em que estão.
+
 Na aba **Terreno**, escolher um material arma a ferramenta com ele e abre o
 editor de nome, cor, fase e **textura**: liso, ruído, faixas (para gás) ou
 crateras, com segunda cor, intensidade e escala. Excluir um material pede
