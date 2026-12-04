@@ -429,7 +429,8 @@ anel inclina junto quando você arrasta para cima ou para baixo.
   esquerda; sem lugar, só o alfinete fica. A capital tem a vez antes da
   ruína.
 - **Hover:** passar o mouse por um país o levanta de leve, com sombra, e o
-  cursor vira a mãozinha de clique. A seleção contorna o país por dentro,
+  cursor vira a mãozinha de clique (o país já selecionado não levanta). A
+  seleção contorna o país por dentro,
   numa versão escura da cor dele.
 - **Zoom no selecionado:** selecionar um país ou bioma (no mapa ou na
   lista) leva a vista até ele, animado: centralizado e com o zoom do

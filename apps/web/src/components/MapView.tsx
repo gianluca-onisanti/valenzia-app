@@ -878,12 +878,23 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     return null
   }
 
+  const isSelected = (target: { kind: 'territory' | 'biome'; slot: number }) =>
+    selection?.kind === target.kind && selection.slot === target.slot
+
+  // Selecionou o que estava levantado (clique ou lista): ele desce na hora.
+  useEffect(() => {
+    if (selection?.kind !== 'territory' && selection?.kind !== 'biome') return
+    if (lifts.current.get(selection.kind + ':' + selection.slot)?.up) liftTo(null)
+  }, [selection, liftTo])
+
   const onPointerMove = (event: React.PointerEvent) => {
     const g = gesture.current
     const point = toImage(event.clientX, event.clientY)
     setCursor(point)
     const hovering = tool === 'select' && !placingPoi && !draggingPoi && (g.mode === 'idle' || (g.mode === 'pan' && !g.moved))
-    liftTo(hovering ? pickAt(point.x, point.y) : null)
+    // O pais ja selecionado fica no chao: o hover e convite a clicar.
+    const pick = hovering ? pickAt(point.x, point.y) : null
+    liftTo(pick && isSelected(pick) ? null : pick)
 
     if (draggingPoi) {
       onMovePoi(draggingPoi, Math.round(point.x), Math.round(point.y))
