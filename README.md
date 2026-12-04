@@ -306,6 +306,18 @@ horizontal por 1/cos(lat) quando vai para a esfera (2× a 60°, 3,9× a 75°).
 Cada linha mostra esse fator. É ali que terra desenhada "plana" vira cunha
 no globo.
 
+### O mapa dá a volta
+
+Como no planeta, a borda direita do mapa encosta na esquerda: o mapa se
+repete de lado, como um carrossel, e dá para arrastar sem fim na horizontal.
+Assim qualquer longitude pode ficar no centro, como no mapa-múndi
+centrado no Pacífico. Um país partido pela emenda (Brazera, por exemplo)
+aparece inteiro: a emenda não é fronteira, então não ganha traço, nem na
+seleção nem no país levantado pelo hover. O pincel e o laço que passam da
+emenda pintam dos dois lados. Selecionar um país enquadra a cópia mais
+perto dele, medindo-o pela menor faixa que o cobre dando a volta. Na
+vertical nada muda: em cima e embaixo ficam os polos.
+
 ### Visões
 
 `1` Política, `2` Biomas, `3` Mista (o bioma em hachura sobre a cor do país).

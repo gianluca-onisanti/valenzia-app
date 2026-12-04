@@ -76,7 +76,7 @@ interface SidebarProps {
   onPaintWith: (layer: PaintLayer, slot: number) => void
   onFocus: (x: number, y: number, scale?: number) => void
   /** Centraliza o pais (ou bioma) e ajusta o zoom ao tamanho dele. */
-  onFrame: (target: FrameTarget) => void
+  onFrame: (target: FrameTarget, which: { kind: 'territory' | 'biome'; slot: number }) => void
   onCreateTerritory: (kind: TerritoryKind) => void
   onCreateBiome: (type: BiomeType) => void
   onUpdateTerritory: (slot: number, patch: Partial<Territory>) => void
@@ -272,7 +272,7 @@ function ListPanel(props: SidebarProps) {
                   onClick={() => {
                     props.onSelect({ kind: 'territory', slot: entity.slot })
                     if (props.editing) props.onPaintWith('territory', entity.slot)
-                    if (stats) props.onFrame(stats)
+                    if (stats) props.onFrame(stats, { kind: 'territory', slot: entity.slot })
                   }}
                 >
                   <span className="dot" style={{ background: entity.color }} />
@@ -346,7 +346,7 @@ function ListPanel(props: SidebarProps) {
                       onClick={() => {
                         props.onSelect({ kind: 'biome', slot: biome.slot })
                         if (props.editing) props.onPaintWith('biome', biome.slot)
-                        if (stats) props.onFrame(stats)
+                        if (stats) props.onFrame(stats, { kind: 'biome', slot: biome.slot })
                       }}
                     >
                       <span className="dot" style={{ background: BIOMES[biome.type].color }} />

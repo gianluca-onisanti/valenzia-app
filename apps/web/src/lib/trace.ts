@@ -91,7 +91,7 @@ export function traceLayer(
 
   const result = new Map<number, Loop[]>()
   for (const [slot, byVertex] of edges) {
-    const loops = linkLoops(byVertex, stride, opts)
+    const loops = linkLoops(byVertex, stride, height, opts)
     if (loops.length) result.set(slot, loops)
   }
   return result
@@ -134,6 +134,7 @@ export function traceMask(
 function linkLoops(
   byVertex: Map<number, number[]>,
   stride: number,
+  height: number,
   opts: Required<TraceOptions>,
 ): Loop[] {
   // Saidas ja consumidas de cada vertice.
@@ -190,7 +191,7 @@ function linkLoops(
       }
 
       if (pts.length >= 6) {
-        const ring = finish(pts, opts)
+        const ring = finish(pts, opts, stride - 1, height)
         if (ring) loops.push(ring)
       }
     }
@@ -198,14 +199,18 @@ function linkLoops(
   return loops
 }
 
-/** Tira colinear, simplifica e arredonda -- nessa ordem. */
-function finish(points: number[], opts: Required<TraceOptions>): Loop | null {
+/**
+ * Tira colinear, simplifica e arredonda -- nessa ordem. Ponto na moldura
+ * (width x height) nao e arredondado: ali o mapa so foi cortado, e o canto
+ * vivo faz a metade de um pais encaixar na outra quando o mapa da a volta.
+ */
+function finish(points: number[], opts: Required<TraceOptions>, width: number, height: number): Loop | null {
   if (perimeter(points) < opts.minPerimeter) return null
   let ring = dropCollinear(points)
   if (ring.length < 6) return null
   if (opts.epsilon > 0) ring = simplifyClosed(ring, opts.epsilon)
   if (ring.length < 6) return null
-  for (let i = 0; i < opts.smooth; i++) ring = chaikin(ring)
+  for (let i = 0; i < opts.smooth; i++) ring = chaikin(ring, width, height)
   return Float32Array.from(ring)
 }
 
@@ -304,9 +309,10 @@ const MAX_CUT = 2
  * Chaikin: cada canto vira dois pontos, a 1/4 e a 3/4 -- ou a MAX_CUT das
  * pontas, o que for menor. Arredonda o degrau do pixel sem engolir quina.
  */
-function chaikin(pts: number[]): number[] {
+function chaikin(pts: number[], width: number, height: number): number[] {
   const n = pts.length / 2
   if (n < 3) return pts
+  const pinned = (x: number, y: number) => x === 0 || y === 0 || x === width || y === height
   const out: number[] = []
   for (let i = 0; i < n; i++) {
     const ax = pts[i * 2]
@@ -315,8 +321,10 @@ function chaikin(pts: number[]): number[] {
     const by = pts[((i + 1) % n) * 2 + 1]
     const len = Math.hypot(bx - ax, by - ay)
     const t = len > 0 ? Math.min(0.25, MAX_CUT / len) : 0.25
-    out.push(ax + (bx - ax) * t, ay + (by - ay) * t)
-    out.push(bx - (bx - ax) * t, by - (by - ay) * t)
+    // Canto preso: ele mesmo entra (uma vez, como inicio do seu segmento).
+    if (pinned(ax, ay)) out.push(ax, ay)
+    else out.push(ax + (bx - ax) * t, ay + (by - ay) * t)
+    if (!pinned(bx, by)) out.push(bx - (bx - ax) * t, by - (by - ay) * t)
   }
   return out
 }

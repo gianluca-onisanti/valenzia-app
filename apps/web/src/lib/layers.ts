@@ -781,10 +781,13 @@ function composeInto(
       // A costa: onde a fase muda (terra e mar, rocha e gas...). Sai direto
       // do terreno, entao acompanha qualquer edicao.
       const bit = phaseBit[code]
+      // O vizinho de lado da a volta: a emenda nao e beira (o mapa se repete).
+      const left = px > 0 ? i - 1 : i + width - 1
+      const right = px < width - 1 ? i + 1 : i - width + 1
       const beira =
         view.coastLine !== false &&
-        ((px > 0 && phaseBit[terrain[i - 1]] !== bit) ||
-        (px < width - 1 && phaseBit[terrain[i + 1]] !== bit) ||
+        (phaseBit[terrain[left]] !== bit ||
+        phaseBit[terrain[right]] !== bit ||
         (py > 0 && phaseBit[terrain[i - width]] !== bit) ||
         (py < height - 1 && phaseBit[terrain[i + width]] !== bit))
       if (beira) {
@@ -795,8 +798,8 @@ function composeInto(
 
       if (view.showBorders && slot !== 0) {
         const differs =
-          (px > 0 && territory[i - 1] !== slot) ||
-          (px < width - 1 && territory[i + 1] !== slot) ||
+          territory[left] !== slot ||
+          territory[right] !== slot ||
           (py > 0 && territory[i - width] !== slot) ||
           (py < height - 1 && territory[i + width] !== slot)
         if (differs) {

@@ -802,7 +802,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       setSelection(next)
       if (next?.kind === 'territory' || next?.kind === 'biome') {
         const stats = (next.kind === 'territory' ? territoryStats : biomeStats).get(next.slot)
-        if (stats) mapRef.current?.frame(stats)
+        if (stats) mapRef.current?.frame(stats, next)
       }
     },
     [territoryStats, biomeStats],
@@ -1317,7 +1317,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             setTool('lasso')
           }}
           onFocus={(x, y, scale) => mapRef.current?.focusOn(x, y, scale)}
-          onFrame={(stats) => mapRef.current?.frame(stats)}
+          onFrame={(stats, which) => mapRef.current?.frame(stats, which)}
           onCreateTerritory={createTerritory}
           onCreateBiome={createBiome}
           onUpdateTerritory={updateTerritory}

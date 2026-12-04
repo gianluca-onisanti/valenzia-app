@@ -54,7 +54,8 @@ import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 import { layoutLabels, type PoiSide } from '../lib/labels'
 import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
-import { frameBetween, frameDuration, frameFor, type Frame, type FrameTarget } from '../lib/framing'
+import { frameBetween, frameDuration, frameFor, wrappedExtent, type Frame, type FrameTarget } from '../lib/framing'
+import { nearestCopy, visibleCopies, wrapOffsets, wrapX } from '../lib/wrap'
 
 const MAX_SCALE = 12
 /** O pais sob o mouse sobe e desce nestes tempos. */
@@ -79,8 +80,11 @@ export interface MapViewHandle {
   fit(): void
   zoomBy(factor: number): void
   focusOn(x: number, y: number, scale?: number): void
-  /** Centraliza o pais (ou bioma) e ajusta o zoom ao tamanho dele, animado. */
-  frame(target: FrameTarget): void
+  /**
+   * Centraliza o pais (ou bioma) e ajusta o zoom ao tamanho dele, animado.
+   * Com `which`, mede pelo contorno, dando a volta pela emenda.
+   */
+  frame(target: FrameTarget, which?: { kind: 'territory' | 'biome'; slot: number }): void
   /**
    * Repinta a textura: um retangulo, ou o mapa inteiro se vier null. Com
    * `terrain`, o chao (usado pelo desenho vetorial) e repintado junto.
@@ -458,9 +462,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         const gx = bbox.x0 + x
         const gy = bbox.y0 + y
         const edge =
-          gx === 0 || gx === base.width - 1 || gy === 0 || gy === base.height - 1 ||
-          layer[i - 1] !== selection.slot ||
-          layer[i + 1] !== selection.slot ||
+          gy === 0 || gy === base.height - 1 ||
+          layer[gx > 0 ? i - 1 : i + base.width - 1] !== selection.slot ||
+          layer[gx < base.width - 1 ? i + 1 : i - base.width + 1] !== selection.slot ||
           layer[i - base.width] !== selection.slot ||
           layer[i + base.width] !== selection.slot
         if (!edge) continue
@@ -564,50 +568,74 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     ctx.fillStyle = '#09131b'
     ctx.fillRect(0, 0, size.w, size.h)
 
-    ctx.save()
-    ctx.translate(x, y)
-    ctx.scale(scale, scale)
-    ctx.imageSmoothingEnabled = scale < 1
-    ctx.imageSmoothingQuality = 'high'
+    // O mapa da a volta: ele se repete de lado, como um carrossel. A largura
+    // de uma copia e a origem caem em pixel inteiro do aparelho -- assim a
+    // emenda entre duas copias nao vira um fio claro no meio do pais.
+    const span = Math.max(1, Math.round(base.width * scale * dpr)) / dpr
+    const s = span / base.width
+    const ox = Math.round(x * dpr) / dpr
+    const oy = Math.round(y * dpr) / dpr
+    const copies = visibleCopies(ox, span, size.w)
+    const inCopy = (k: number, clip: boolean, draw: () => void) => {
+      ctx.save()
+      if (clip) {
+        ctx.beginPath()
+        ctx.rect(ox + k * span, 0, span, size.h)
+        ctx.clip()
+      }
+      ctx.translate(ox + k * span, oy)
+      ctx.scale(s, s)
+      ctx.imageSmoothingEnabled = s < 1
+      ctx.imageSmoothingQuality = 'high'
+      draw()
+      ctx.restore()
+    }
 
     // Com os contornos em dia, o mapa sai em vetor: fronteira afiada em
     // qualquer zoom. Durante a pincelada vale a textura raster, que acompanha
     // a mao em tempo real.
     const ground = groundRef.current
-    const vector = scene && ground && solidReady && !staleRef.current && !busyRef.current
-    if (vector) {
-      drawScene(
-        ctx,
-        { ...scene, terrain: ground.canvas },
-        { base, materials, view, scale, selection },
-      )
-    } else {
-      ctx.drawImage(composite.canvas, 0, 0)
-      if (selectionMask) {
-        ctx.drawImage(selectionMask.canvas, selectionMask.x, selectionMask.y)
-      }
+    const vectorScene =
+      scene && ground && solidReady && !staleRef.current && !busyRef.current
+        ? { ...scene, terrain: ground.canvas }
+        : null
+    const drawOptions = { base, materials, view, scale: s, selection }
+    for (const k of copies) {
+      inCopy(k, true, () => {
+        if (vectorScene) drawScene(ctx, vectorScene, drawOptions)
+        else {
+          ctx.drawImage(composite.canvas, 0, 0)
+          if (selectionMask) ctx.drawImage(selectionMask.canvas, selectionMask.x, selectionMask.y)
+        }
+      })
     }
 
     // O pais sob o mouse, levantado. Por ultimo o que esta subindo, para
-    // ficar por cima do que esta descendo.
-    if (scene && lifts.current.size > 0 && (vector || !staleRef.current)) {
+    // ficar por cima do que esta descendo. Sem recorte: levantado, ele pode
+    // passar por cima da copia vizinha.
+    if (scene && lifts.current.size > 0 && (vectorScene || !staleRef.current)) {
       const ordered = [...lifts.current.values()].sort((a, b) => Number(a.up) - Number(b.up))
       for (const lift of ordered) {
         const eased = 1 - Math.pow(1 - lift.t, 3)
-        drawLifted(
-          ctx,
-          vector ? { ...scene, terrain: ground.canvas } : scene,
-          { base, materials, view, scale, selection },
-          lift,
-          eased,
-          vector ? undefined : composite.canvas,
-        )
+        for (const phase of ['shadow', 'body'] as const) {
+          for (const k of copies) {
+            inCopy(k, false, () =>
+              drawLifted(
+                ctx,
+                vectorScene ?? scene,
+                drawOptions,
+                lift,
+                eased,
+                phase,
+                vectorScene ? undefined : composite.canvas,
+              ),
+            )
+          }
+        }
       }
     }
 
-    ctx.restore()
-
-    if (showGuides) drawLatitudeGuides(ctx, base.width * scale, base.height * scale, x, y, size.w)
+    if (showGuides) drawLatitudeGuides(ctx, size.w, base.height * s, 0, oy, size.w)
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -678,9 +706,10 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
   const slotAt = useCallback(
     (ix: number, iy: number, layer: Uint16Array) => {
-      const px = Math.floor(ix)
+      // Qualquer copia do mapa vale: x volta para o mapa de verdade.
+      const px = Math.floor(wrapX(ix, base.width))
       const py = Math.floor(iy)
-      if (px < 0 || py < 0 || px >= base.width || py >= base.height) return 0
+      if (py < 0 || py >= base.height) return 0
       return layer[py * base.width + px]
     },
     [base],
@@ -765,17 +794,24 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       },
       focusOn: (tx: number, ty: number, scale?: number) => {
         const targetScale = scale ?? Math.max(viewport.scale, fitScale * 3)
+        // Vai ate a copia mais perto, sem atravessar o mundo.
+        const near = (size.w / 2 - viewport.x) / viewport.scale
+        const cx = nearestCopy(tx, near, base.width)
         animateTo({
           scale: targetScale,
-          x: size.w / 2 - tx * targetScale,
+          x: size.w / 2 - cx * targetScale,
           y: size.h / 2 - ty * targetScale,
         })
       },
-      frame: (target: FrameTarget) => {
+      frame: (target: FrameTarget, which?: { kind: 'territory' | 'biome'; slot: number }) => {
         if (!size.w || !size.h) return
-        animateTo(
-          frameFor(target, base.width, size, fitScale, Math.min(MAX_SCALE, fitScale * FRAME_MAX_FACTOR)),
-        )
+        const list = which && scene ? (which.kind === 'territory' ? scene.territories : scene.biomes) : []
+        const shape = which && list.find((e) => e.entity.slot === which.slot)?.shape
+        const extent = shape ? wrappedExtent(shape.loops, base.width) : null
+        const f = frameFor(extent ? { ...target, extent } : target, base.width, size, fitScale, Math.min(MAX_SCALE, fitScale * FRAME_MAX_FACTOR))
+        const near = (size.w / 2 - viewport.x) / viewport.scale
+        const c = (size.w / 2 - f.x) / f.scale
+        animateTo({ ...f, x: f.x - (nearestCopy(c, near, base.width) - c) * f.scale })
       },
     }),
     // Sem lista: a pincelada de fora tem de ver a tinta e a camada de agora.
@@ -836,6 +872,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     onStrokeEnd(parts)
   }
 
+  /**
+   * Roda a tinta em cada copia do trecho [x0, x1] que cai dentro do mapa: o
+   * pincel (ou o laco) que passa da emenda pinta tambem do outro lado.
+   */
+  const acrossSeam = (x0: number, x1: number, op: (dx: number) => Rect | null): Rect | null => {
+    let dirty: Rect | null = null
+    for (const dx of wrapOffsets(x0, x1, base.width)) dirty = unionRect(dirty, op(dx))
+    return dirty
+  }
+
   const onPointerDown = (event: React.PointerEvent) => {
     const g = gesture.current
     stopAnimation()
@@ -853,7 +899,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       g.mode = 'paint'
       const point = toImage(event.clientX, event.clientY)
       const journal = new Journal()
-      const dirty = stampDisc(activeLayer, base, point.x, point.y, brushSize, paintValue, allowed, journal, keep)
+      const dirty = acrossSeam(point.x - brushSize, point.x + brushSize, (dx) =>
+        stampDisc(activeLayer, base, point.x + dx, point.y, brushSize, paintValue, allowed, journal, keep),
+      )
       if (dirty) repaint(dirty, pintandoTerreno)
       strokeRef.current = { journal, last: point, dirty }
       return
@@ -897,7 +945,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     liftTo(pick && isSelected(pick) ? null : pick)
 
     if (draggingPoi) {
-      onMovePoi(draggingPoi, Math.round(point.x), Math.round(point.y))
+      onMovePoi(draggingPoi, wrapX(Math.round(point.x), base.width), Math.round(point.y))
       return
     }
 
@@ -914,18 +962,24 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
     if (g.mode === 'paint' && strokeRef.current) {
       const stroke = strokeRef.current
-      const dirty = stampStroke(
-        activeLayer,
-        base,
-        stroke.last.x,
-        stroke.last.y,
-        point.x,
-        point.y,
-        brushSize,
-        paintValue,
-        allowed,
-        stroke.journal,
-        keep,
+      const last = stroke.last
+      const dirty = acrossSeam(
+        Math.min(last.x, point.x) - brushSize,
+        Math.max(last.x, point.x) + brushSize,
+        (dx) =>
+          stampStroke(
+            activeLayer,
+            base,
+            last.x + dx,
+            last.y,
+            point.x + dx,
+            point.y,
+            brushSize,
+            paintValue,
+            allowed,
+            stroke.journal,
+            keep,
+          ),
       )
       stroke.last = point
       if (dirty) {
@@ -971,14 +1025,17 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       g.mode = 'idle'
       if (path && path.length >= 3) {
         const journal = new Journal()
-        const dirty = fillPolygon(
-          activeLayer,
-          base,
-          path,
-          paintValue,
-          allowed,
-          journal,
-          keep,
+        const xs = path.map((p) => p.x)
+        const dirty = acrossSeam(Math.min(...xs), Math.max(...xs), (dx) =>
+          fillPolygon(
+            activeLayer,
+            base,
+            dx ? path.map((p) => ({ x: p.x + dx, y: p.y })) : path,
+            paintValue,
+            allowed,
+            journal,
+            keep,
+          ),
         )
         if (dirty) {
           repaint(dirty, pintandoTerreno)
@@ -993,7 +1050,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     if (g.mode === 'pan' && !g.moved && event.button === 0 && !fromPoi) {
       const { x, y } = toImage(event.clientX, event.clientY)
       if (placingPoi) {
-        onPlacePoi(Math.round(x), Math.round(y))
+        onPlacePoi(wrapX(Math.round(x), base.width), Math.round(y))
       } else if (tool === 'move') {
         // Mover e so navegacao: um clique nao abre nem altera nada.
       } else if (tool === 'bucket' && temTinta) {
@@ -1001,7 +1058,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         const dirty = bucketFill(
           activeLayer,
           base,
-          x,
+          wrapX(x, base.width),
           y,
           paintValue,
           allowed,
@@ -1022,9 +1079,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   /* --------------------------------------------------------------- overlay */
   const hovered = useMemo(() => {
     if (!cursor) return null
-    const px = Math.floor(cursor.x)
+    const px = Math.floor(wrapX(cursor.x, base.width))
     const py = Math.floor(cursor.y)
-    if (px < 0 || py < 0 || px >= base.width || py >= base.height) return null
+    if (py < 0 || py >= base.height) return null
     const t = world.territories.find((e) => e.slot === slotAt(cursor.x, cursor.y, territory))
     const b = world.biomes.find((e) => e.slot === slotAt(cursor.x, cursor.y, biome))
     const code = base.terrain[py * base.width + px]
@@ -1037,6 +1094,21 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     () => (showPois ? world.pois.filter((p) => visiblePoiTypes.has(p.type)) : []),
     [world.pois, visiblePoiTypes, showPois],
   )
+
+  /** Cada ponto em cada copia do mapa que aparece na tela (o mapa da a volta). */
+  const poiCopies = useMemo(() => {
+    const span = base.width * viewport.scale
+    const out: { key: string; poi: Poi; shift: number; sx: number; sy: number }[] = []
+    for (const k of visibleCopies(viewport.x, span, size.w)) {
+      for (const poi of visiblePois) {
+        const sx = (poi.x + k * base.width) * viewport.scale + viewport.x
+        const sy = poi.y * viewport.scale + viewport.y
+        if (sx < -200 || sx > size.w + 200) continue
+        out.push({ key: poi.id + '@' + k, poi, shift: k * base.width, sx, sy })
+      }
+    }
+    return out
+  }, [visiblePois, viewport, size.w, base.width])
 
   /** Nomes de paises e de pontos, ja sem se atropelar (ver layoutLabels). */
   const labels = useMemo(() => {
@@ -1061,18 +1133,18 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           ]
         })
       : []
-    const pois = visiblePois.map((poi) => ({
-      id: poi.id,
+    const pois = poiCopies.map(({ key, poi, sx, sy }) => ({
+      id: key,
       name: poi.name,
-      x: poi.x * viewport.scale + viewport.x,
-      y: poi.y * viewport.scale + viewport.y,
+      x: sx,
+      y: sy,
       rank: POI_TYPE_LIST.indexOf(poi.type),
       selected: selection?.kind === 'poi' && selection.id === poi.id,
     }))
     return layoutLabels(
       countries,
       pois,
-      { ...viewport, w: size.w, h: size.h, mapWidth: base.width },
+      { ...viewport, w: size.w, h: size.h, mapWidth: base.width, wrap: true },
       (text, px, sea, tracking) => {
         ctx.font = labelFont(px, sea)
         ctx.letterSpacing = tracking + 'px'
@@ -1086,7 +1158,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           }
         : null,
     )
-  }, [showLabels, world.territories, territoryStats, visiblePois, viewport, size, selection, base.width])
+  }, [showLabels, world.territories, territoryStats, poiCopies, viewport, size, selection, base.width])
 
   const cursorStyle =
     placingPoi || areaTool
@@ -1118,13 +1190,14 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       <canvas ref={canvasRef} style={{ width: size.w, height: size.h }} />
 
       <div className="map-overlay">
-        {visiblePois.map((poi) => (
+        {poiCopies.map(({ key, poi, shift }) => (
           <PoiMarker
-            key={poi.id}
+            key={key}
             poi={poi}
+            shift={shift}
             viewport={viewport}
             selected={selection?.kind === 'poi' && selection.id === poi.id}
-            nameSide={labels.poiSides.get(poi.id) ?? null}
+            nameSide={labels.poiSides.get(key) ?? null}
             onPress={(event) => {
               onSelect({ kind: 'poi', id: poi.id })
               if (canMovePoi) {
@@ -1153,6 +1226,8 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
 interface PoiMarkerProps {
   poi: Poi
+  /** Em que copia do mapa: deslocamento em pixels do mapa (k vezes a largura). */
+  shift: number
   viewport: Viewport
   selected: boolean
   /** De que lado do alfinete vai o nome; null = sem nome (falta espaco). */
@@ -1160,13 +1235,13 @@ interface PoiMarkerProps {
   onPress: (event: React.PointerEvent) => void
 }
 
-function PoiMarker({ poi, viewport, selected, nameSide, onPress }: PoiMarkerProps) {
+function PoiMarker({ poi, shift, viewport, selected, nameSide, onPress }: PoiMarkerProps) {
   const info = POI_TYPES[poi.type]
   return (
     <div
       className={'poi' + (selected ? ' is-selected' : '')}
       style={{
-        left: poi.x * viewport.scale + viewport.x,
+        left: (poi.x + shift) * viewport.scale + viewport.x,
         top: poi.y * viewport.scale + viewport.y,
       }}
       onPointerDown={onPress}

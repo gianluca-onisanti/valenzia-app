@@ -92,6 +92,17 @@ describe('layoutLabels', () => {
     expect(c.box.x1).toBeLessThanOrEqual(1000 + 3)
   })
 
+  it('dando a volta: o nome cruza a emenda e aparece em cada copia visivel', () => {
+    // Mapa de 600 numa tela de 1000: copias 0 e 1 aparecem.
+    const wrapView = { ...view, mapWidth: 600, wrap: true }
+    const out = layoutLabels([country(1, 'Brazera', 595, 300, 120 * 120)], [], wrapView, measure, null)
+    const xs = out.countries.map((c) => c.x).sort((p, q) => p - q)
+    expect(xs).toHaveLength(2)
+    // Sem empurrar para dentro: o nome fica centrado no ponto, em cima da emenda.
+    expect(xs[0]).toBeCloseTo(595, 0)
+    expect(xs[1]).toBeCloseTo(1195 - 0, 0)
+  })
+
   it('nome longo em pais estreito quebra em duas linhas', () => {
     const out = layoutLabels(
       [{ ...country(1, 'Imperio Contemporaneo de Musa', 400, 300, 90 * 90), span: 90 }],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frameBetween, frameDuration, frameFor, type FrameTarget } from '../src/lib/framing'
+import { frameBetween, frameDuration, frameFor, wrappedExtent, type FrameTarget } from '../src/lib/framing'
 
 const view = { w: 1000, h: 800 }
 const W = 4096
@@ -75,5 +75,36 @@ describe('frameBetween', () => {
     expect(near).toBeGreaterThanOrEqual(450)
     expect(far).toBeLessThanOrEqual(900)
     expect(far).toBeGreaterThan(near)
+  })
+})
+
+describe('wrappedExtent', () => {
+  const rect = (x0: number, y0: number, x1: number, y1: number) => Float32Array.from([x0, y0, x1, y0, x1, y1, x0, y1])
+
+  it('pais no meio: a propria caixa', () => {
+    expect(wrappedExtent([rect(10, 0, 40, 5)], 100)).toEqual([10, 40])
+  })
+
+  it('pais partido pela emenda sai inteiro, numa faixa so', () => {
+    // 90..100 e 0..8: na verdade e um pais so, de 90 a 108.
+    expect(wrappedExtent([rect(90, 0, 100, 5), rect(0, 0, 8, 5)], 100)).toEqual([90, 108])
+  })
+
+  it('pais com colonia longe: o menor arco que cobre tudo', () => {
+    // 20..30 e 60..70: o maior vao e de 70 ate 120 (50), entao a faixa e 20..70.
+    expect(wrappedExtent([rect(20, 0, 30, 5), rect(60, 0, 70, 5)], 100)).toEqual([20, 70])
+  })
+
+  it('frameFor usa a faixa no lugar da caixa', () => {
+    const t: FrameTarget = {
+      bbox: { x0: 0, y0: 100, x1: 4095, y1: 199 },
+      anchor: [4000, 150],
+      span: 50,
+      area: 5000,
+      extent: [3900, 4300],
+    }
+    const f = frameFor(t, 4096, view, 0.1, 10)
+    expect((view.w / 2 - f.x) / f.scale).toBeCloseTo(4100, 5)
+    expect(f.scale).toBeCloseTo(600 / 400, 5)
   })
 })

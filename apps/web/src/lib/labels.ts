@@ -13,6 +13,8 @@
  *   quando nao ha lugar para ele.
  */
 
+import { visibleCopies } from './wrap'
+
 export interface LabelAnchor {
   /** O ponto mais fundo do slot, em pixels do mapa. */
   anchor: [number, number]
@@ -220,6 +222,11 @@ export interface LayoutView {
   h: number
   /** Largura do mapa, em pixels do mapa. */
   mapWidth: number
+  /**
+   * O mapa se repete de lado (da a volta): cada pais ganha um nome em cada
+   * copia visivel, e o nome nao precisa ficar dentro de uma copia so.
+   */
+  wrap?: boolean
 }
 
 /** Mede um texto na fonte de nome de pais (ou de mar, em italico). */
@@ -276,8 +283,11 @@ export function layoutLabels(
   const order = [...countries].sort(
     (a, b) => Number(b.selected) - Number(a.selected) || b.area - a.area,
   )
-  for (const c of order) {
-    const sx = c.anchor[0] * scale + view.x
+  const span = view.mapWidth * scale
+  const copies = view.wrap ? visibleCopies(view.x, span, view.w) : [0]
+  const instances = order.flatMap((c) => copies.map((k) => ({ c, shift: k * span })))
+  for (const { c, shift } of instances) {
+    const sx = c.anchor[0] * scale + view.x + shift
     const sy = c.anchor[1] * scale + view.y
     if (sx < -200 || sy < -60 || sx > view.w + 200 || sy > view.h + 60) continue
     const side = Math.sqrt(c.area) * scale
@@ -317,7 +327,7 @@ export function layoutLabels(
     // Primeiro no ponto; depois um pouco acima e abaixo, se ali estiver ocupado.
     const offsets = [0, -0.9, 0.9, -1.8, 1.8].map((k) => k * height)
     // Dentro do mapa: o nome nao sai pela borda.
-    const cx = Math.min(Math.max(sx, mapX0 + width / 2 + 2), mapX1 - width / 2 - 2)
+    const cx = view.wrap ? sx : Math.min(Math.max(sx, mapX0 + width / 2 + 2), mapX1 - width / 2 - 2)
     const boxAt = (dy: number) => ({
       x0: cx - width / 2 - GAP,
       y0: sy + dy - height / 2 - GAP,

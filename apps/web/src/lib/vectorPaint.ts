@@ -32,6 +32,57 @@ export function toShape(loops: Loop[]): Shape | null {
   return { path: new Path2D(d), bounds, d, loops }
 }
 
+const strokeCache = new WeakMap<Shape, Path2D>()
+
+/**
+ * O contorno para riscar: o mesmo da forma, menos os trechos que correm pelas
+ * laterais do mapa. Ali o mapa da a volta (a direita encosta na esquerda), entao
+ * o pais continua do outro lado e a emenda nao e fronteira -- como no globo.
+ */
+export function strokePath(shape: Shape, width: number): Path2D {
+  const cached = strokeCache.get(shape)
+  if (cached) return cached
+  const E = 0.01
+  const seam = (ax: number, bx: number) => (ax <= E && bx <= E) || (ax >= width - E && bx >= width - E)
+  let path = shape.path
+  const pieces = new Path2D()
+  let cut = false
+  for (const ring of shape.loops) {
+    const n = ring.length / 2
+    // Comeca logo depois de um trecho na emenda, para nao partir um traco no meio.
+    let start = -1
+    for (let i = 0; i < n; i++) {
+      const j = (i + n - 1) % n
+      if (seam(ring[j * 2], ring[i * 2])) {
+        start = i
+        break
+      }
+    }
+    if (start < 0) {
+      pieces.moveTo(ring[0], ring[1])
+      for (let i = 1; i < n; i++) pieces.lineTo(ring[i * 2], ring[i * 2 + 1])
+      pieces.closePath()
+      continue
+    }
+    cut = true
+    let pen = false
+    for (let m = 1; m <= n; m++) {
+      const i = (start + m) % n
+      const j = (start + m - 1) % n
+      if (seam(ring[j * 2], ring[i * 2])) {
+        pen = false
+        continue
+      }
+      if (!pen) pieces.moveTo(ring[j * 2], ring[j * 2 + 1])
+      pieces.lineTo(ring[i * 2], ring[i * 2 + 1])
+      pen = true
+    }
+  }
+  if (cut) path = pieces
+  strokeCache.set(shape, path)
+  return path
+}
+
 type Rgb = [number, number, number]
 
 const rgb = (c: Rgb, factor = 1) =>
@@ -178,7 +229,7 @@ export function drawScene(
     ctx.lineWidth = BORDER_WIDTH / scale
     for (const { entity, shape } of territories) {
       ctx.strokeStyle = borderStroke(entity)
-      ctx.stroke(shape.path)
+      ctx.stroke(strokePath(shape, options.base.width))
     }
   }
 
@@ -186,7 +237,7 @@ export function drawScene(
   if (only === undefined && selection && selection.kind !== 'poi') {
     const list = selection.kind === 'territory' ? scene.territories : scene.biomes
     const found = list.find((e) => e.entity.slot === selection.slot)
-    if (found) drawSelection(ctx, found.shape, entityColor(found.entity), scale)
+    if (found) drawSelection(ctx, found.shape, entityColor(found.entity), scale, options.base.width)
   }
 
   // Por ultimo, por cima de tudo: a costa, o contorno do que e solido.
@@ -215,6 +266,11 @@ const LIFT_PX = 4.5
  * por cima dos vizinhos. `t` vai de 0 (no chao) a 1 (levantado); quem chama
  * anima. Com `raster`, o miolo vem dessa imagem (durante o arrasto do mapa,
  * quando o vetor nao e desenhado); sem ela, das mesmas camadas do vetor.
+ *
+ * Em duas fases: primeiro a sombra de todas as copias, depois o corpo --
+ * assim a sombra de uma metade nao escurece a outra. Um pais que cruza a
+ * emenda sobe em duas metades, cada uma em volta do mesmo centro (na emenda),
+ * e as duas se encontram certinho quando o mapa se repete ao lado.
  */
 export function drawLifted(
   ctx: CanvasRenderingContext2D,
@@ -222,34 +278,94 @@ export function drawLifted(
   options: DrawOptions,
   target: { kind: 'territory' | 'biome'; slot: number },
   t: number,
+  phase: 'shadow' | 'body',
   raster?: CanvasImageSource,
 ): void {
   const list: SceneEntry<Territory | BiomeArea>[] =
     target.kind === 'territory' ? scene.territories : scene.biomes
   const found = list.find((e) => e.entity.slot === target.slot)
   if (!found || t <= 0) return
-  const { view, scale, selection } = options
-  const { shape, entity } = found
+  const W = options.base.width
+  for (const piece of liftPieces(found.shape, W)) {
+    ctx.save()
+    if (piece.clip) {
+      ctx.beginPath()
+      ctx.rect(piece.clip[0], -1e5, piece.clip[1] - piece.clip[0], 2e5)
+      ctx.clip()
+    }
+    const radius = (piece.extent * options.scale) / 2
+    const grow = 1 + Math.min(0.042, Math.max(0.006, LIFT_PX / Math.max(radius, 1))) * t
+    ctx.translate(piece.cx, piece.cy)
+    ctx.scale(grow, grow)
+    ctx.translate(-piece.cx, -piece.cy)
+    if (phase === 'shadow') liftShadow(ctx, found, t)
+    else liftBody(ctx, scene, options, found, target, raster)
+    ctx.restore()
+  }
+}
+
+interface LiftPiece {
+  cx: number
+  cy: number
+  /** O lado maior, em pixels do mapa: quanto maior, menos ele cresce. */
+  extent: number
+  /** Faixa de x desta metade (pais na emenda); null = a forma inteira. */
+  clip: [number, number] | null
+}
+
+const pieceCache = new WeakMap<Shape, LiftPiece[]>()
+
+function liftPieces(shape: Shape, width: number): LiftPiece[] {
+  const cached = pieceCache.get(shape)
+  if (cached) return cached
   const [x0, y0, x1, y1] = shape.bounds
-  const cx = (x0 + x1) / 2
   const cy = (y0 + y1) / 2
-  const radius = (Math.max(x1 - x0, y1 - y0) * scale) / 2
-  const grow = 1 + Math.min(0.042, Math.max(0.006, LIFT_PX / Math.max(radius, 1))) * t
+  let pieces: LiftPiece[]
+  if (x0 > 0.5 || x1 < width - 0.5) {
+    pieces = [{ cx: (x0 + x1) / 2, cy, extent: Math.max(x1 - x0, y1 - y0), clip: null }]
+  } else {
+    // Encosta nas duas laterais: mede a largura dando a volta pela emenda.
+    let leftMax = 0
+    let rightMin = width
+    for (const ring of shape.loops) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const x = ring[i]
+        if (x < width / 2) leftMax = Math.max(leftMax, x)
+        else rightMin = Math.min(rightMin, x)
+      }
+    }
+    const span = leftMax + (width - rightMin)
+    const extent = Math.max(Math.min(span, width), y1 - y0)
+    // O centro, contando a partir da metade da direita (pode passar de width).
+    const cx = rightMin + span / 2
+    const half = width / 2
+    pieces = [
+      { cx, cy, extent, clip: [half, half + 2 * width] },
+      { cx: cx - width, cy, extent, clip: [half - 2 * width, half] },
+    ]
+  }
+  pieceCache.set(shape, pieces)
+  return pieces
+}
 
-  ctx.save()
-  ctx.translate(cx, cy)
-  ctx.scale(grow, grow)
-  ctx.translate(-cx, -cy)
-
-  // A sombra sai de um preenchimento por baixo; o miolo cobre a tinta dele.
-  ctx.save()
+function liftShadow(ctx: CanvasRenderingContext2D, found: SceneEntry<Territory | BiomeArea>, t: number) {
   ctx.shadowColor = 'rgba(0,0,0,' + (0.38 * t).toFixed(3) + ')'
   ctx.shadowBlur = 13 * t
   ctx.shadowOffsetY = 4 * t
-  ctx.fillStyle = entityColor(entity)
-  ctx.fill(shape.path)
-  ctx.restore()
+  ctx.fillStyle = entityColor(found.entity)
+  ctx.fill(found.shape.path)
+}
 
+function liftBody(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  options: DrawOptions,
+  found: SceneEntry<Territory | BiomeArea>,
+  target: { kind: 'territory' | 'biome'; slot: number },
+  raster?: CanvasImageSource,
+) {
+  const { view, scale, selection } = options
+  const { shape, entity } = found
   ctx.save()
   ctx.clip(shape.path)
   if (raster) ctx.drawImage(raster, 0, 0)
@@ -291,12 +407,11 @@ export function drawLifted(
     ctx.lineCap = 'round'
     ctx.lineWidth = BORDER_WIDTH / scale
     ctx.strokeStyle = borderStroke(entity as Territory)
-    ctx.stroke(shape.path)
+    ctx.stroke(strokePath(shape, options.base.width))
   }
   if (selection && selection.kind === target.kind && selection.slot === target.slot) {
-    drawSelection(ctx, shape, entityColor(entity), scale)
+    drawSelection(ctx, shape, entityColor(entity), scale, options.base.width)
   }
-  ctx.restore()
 }
 
 function overlaps(a: Shape['bounds'], b: Shape['bounds']): boolean {
@@ -318,6 +433,7 @@ export function drawSelection(
   shape: Shape,
   color: string,
   scale: number,
+  mapWidth: number,
 ): void {
   ctx.save()
   ctx.clip(shape.path)
@@ -325,7 +441,7 @@ export function drawSelection(
   ctx.lineCap = 'round'
   ctx.strokeStyle = selectionStroke(color)
   ctx.lineWidth = (SELECT_WIDTH * 2) / scale
-  ctx.stroke(shape.path)
+  ctx.stroke(strokePath(shape, mapWidth))
   ctx.restore()
 }
 
