@@ -57,6 +57,14 @@ export function borderStroke(entity: Territory): string {
   return rgb(territoryFill(entity), 0.45)
 }
 
+/** O quanto a cor escurece no contorno da selecao. */
+export const SELECT_DARKEN = 0.55
+
+/** A cor do contorno da selecao: a cor do proprio pais (ou bioma), mais escura. */
+export function selectionStroke(color: string): string {
+  return rgb(hexToRgb(color), SELECT_DARKEN)
+}
+
 export interface SceneEntry<T> {
   entity: T
   shape: Shape
@@ -178,19 +186,7 @@ export function drawScene(
   if (only === undefined && selection && selection.kind !== 'poi') {
     const list = selection.kind === 'territory' ? scene.territories : scene.biomes
     const found = list.find((e) => e.entity.slot === selection.slot)
-    if (found) {
-      // Contorno em vez de veu: um veu claro por cima mudaria a cor do pais.
-      ctx.save()
-      ctx.lineJoin = 'round'
-      ctx.lineCap = 'round'
-      ctx.strokeStyle = 'rgba(10,12,16,0.9)'
-      ctx.lineWidth = SELECT_WIDTH / scale
-      ctx.stroke(found.shape.path)
-      ctx.strokeStyle = '#ffe8a5'
-      ctx.lineWidth = (SELECT_WIDTH * 0.5) / scale
-      ctx.stroke(found.shape.path)
-      ctx.restore()
-    }
+    if (found) drawSelection(ctx, found.shape, entityColor(found.entity), scale)
   }
 
   // Por ultimo, por cima de tudo: a costa, o contorno do que e solido.
@@ -209,6 +205,32 @@ export function drawScene(
     ctx.stroke(scene.solid.path)
     ctx.restore()
   }
+}
+
+/** A cor de um pais ou bioma, como aparece no mapa. */
+export function entityColor(entity: Territory | BiomeArea): string {
+  return 'type' in entity ? BIOMES[entity.type].color : entity.color
+}
+
+/**
+ * O contorno da selecao: uma faixa por dentro da fronteira, na cor do
+ * proprio pais escurecida. Por dentro para nao pintar o vizinho; e um veu por
+ * cima mudaria a cor do pais.
+ */
+export function drawSelection(
+  ctx: CanvasRenderingContext2D,
+  shape: Shape,
+  color: string,
+  scale: number,
+): void {
+  ctx.save()
+  ctx.clip(shape.path)
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = selectionStroke(color)
+  ctx.lineWidth = (SELECT_WIDTH * 2) / scale
+  ctx.stroke(shape.path)
+  ctx.restore()
 }
 
 /** Faixas diagonais dentro do contorno -- a hachura da visao mista. */

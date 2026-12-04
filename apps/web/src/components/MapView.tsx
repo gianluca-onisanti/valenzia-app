@@ -25,6 +25,7 @@ import {
   Journal,
   bucketFill,
   closeSeams,
+  hexToRgb,
   fillPolygon,
   padRect,
   paintComposite,
@@ -40,7 +41,14 @@ import {
   type ViewOptions,
 } from '../lib/layers'
 import { traceCoast, traceLayer } from '../lib/trace'
-import { drawScene, toShape, type Scene, type Shape } from '../lib/vectorPaint'
+import {
+  SELECT_DARKEN,
+  drawScene,
+  entityColor,
+  toShape,
+  type Scene,
+  type Shape,
+} from '../lib/vectorPaint'
 import { POI_TYPES } from '../lib/poiTypes'
 import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
@@ -360,6 +368,13 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     if (!ctx) return null
     const image = ctx.createImageData(w, h)
     const out = image.data
+    const entity =
+      selection.kind === 'territory'
+        ? world.territories.find((t) => t.slot === selection.slot)
+        : world.biomes.find((b) => b.slot === selection.slot)
+    const [r, g, b] = hexToRgb(entity ? entityColor(entity) : '#888888').map((c) =>
+      Math.round(c * SELECT_DARKEN),
+    )
     let found = false
     for (let y = 0; y < h; y++) {
       const src = (bbox.y0 + y) * base.width + bbox.x0
@@ -368,7 +383,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         const i = src + x
         if (layer[i] !== selection.slot) continue
         found = true
-        // So a borda: um veu por cima mudaria a cor do pais.
+        // So a borda, na cor do pais escurecida: um veu mudaria a cor dele.
         const gx = bbox.x0 + x
         const gy = bbox.y0 + y
         const edge =
@@ -379,16 +394,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           layer[i + base.width] !== selection.slot
         if (!edge) continue
         const o = (dst + x) * 4
-        out[o] = 255
-        out[o + 1] = 232
-        out[o + 2] = 165
+        out[o] = r
+        out[o + 1] = g
+        out[o + 2] = b
         out[o + 3] = 255
       }
     }
     if (!found) return null
     ctx.putImageData(image, 0, 0)
     return { canvas, x: bbox.x0, y: bbox.y0 }
-  }, [selection, territory, biome, territoryStats, base.width, base.height])
+  }, [selection, territory, biome, territoryStats, base.width, base.height, world.territories, world.biomes])
 
   /* ------------------------------------------------------------- contornos */
   const [solidShape, setSolidShape] = useState<Shape | null>(null)
