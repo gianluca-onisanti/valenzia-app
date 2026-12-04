@@ -30,6 +30,7 @@ import {
   materialPalette,
   measurePhases,
   measureSlots,
+  slotNeighbors,
   paintComposite,
   reconcileTerrain,
   rectOf,
@@ -43,6 +44,7 @@ import {
   type Stencil,
   type ViewOptions,
 } from '../lib/layers'
+import { seaColor, tooClose, waterColor } from '../lib/seaColor'
 import { api, ApiError } from '../lib/api'
 import {
   clearDraft,
@@ -197,6 +199,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   )
   const [paletteVersion, setPaletteVersion] = useState(0)
   const [territoryStats, setTerritoryStats] = useState<Map<number, SlotStats>>(new Map())
+  /** Quem faz fronteira com quem, na camada de territorio (ver slotNeighbors). */
+  const [territoryNeighbors, setTerritoryNeighbors] = useState<Map<number, Set<number>>>(new Map())
   const [biomeStats, setBiomeStats] = useState<Map<number, SlotStats>>(new Map())
   const [materialStats, setMaterialStats] = useState<Map<number, { area: number; km2: number }>>(
     new Map(),
@@ -381,6 +385,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       return out
     }
     setTerritoryStats(build(layers.territory))
+    setTerritoryNeighbors(slotNeighbors(layers.territory, base.width, base.height))
     setBiomeStats(build(layers.biome))
     // O terreno tem codigo 0 de verdade (e um material), entao conta a parte.
     const mats = new Map<number, { area: number; km2: number }>()
@@ -622,7 +627,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           slot,
           name: NEW_NAME[kind],
           kind,
-          color: colors[sameKind % colors.length],
+          // Mar nasce com um azul sorteado perto da agua; repetir o de outro
+          // mar pode, desde que nao sejam vizinhos (ver o efeito dos mares).
+          color: kind === 'sea' ? seaColor([], waterColor(w.materials)) : colors[sameKind % colors.length],
         }
         setSelection({ kind: 'territory', slot })
         setActivePaint({ layer: 'territory', slot })
@@ -653,6 +660,52 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       })
     },
     [updateWorld],
+  )
+
+  /**
+   * Dois mares que fazem fronteira nao ficam com o mesmo azul (nem com azuis
+   * que se confundem lado a lado): o mais novo ganha outro, diferente dos
+   * vizinhos. So editando -- visualizar nunca altera o mapa.
+   */
+  useEffect(() => {
+    if (!editing) return
+    const seas = world.territories.filter((t) => t.kind === 'sea').sort((a, b) => a.slot - b.slot)
+    if (seas.length < 2) return
+    const water = waterColor(world.materials)
+    const color = new Map(seas.map((t) => [t.slot, t.color]))
+    const changed = new Map<number, string>()
+    for (const t of seas) {
+      const near = [...(territoryNeighbors.get(t.slot) ?? [])].filter((s) => color.has(s))
+      const own = color.get(t.slot)!
+      // Os mais antigos ficam como estao; quem ja foi trocado tambem conta.
+      if (!near.some((s) => s < t.slot && tooClose(own, color.get(s)!))) continue
+      const next = seaColor(near.map((s) => color.get(s)!), water)
+      color.set(t.slot, next)
+      changed.set(t.slot, next)
+    }
+    if (changed.size === 0) return
+    updateWorld((w) => ({
+      ...w,
+      territories: w.territories.map((t) => (changed.has(t.slot) ? { ...t, color: changed.get(t.slot)! } : t)),
+    }))
+    setPaletteVersion((v) => v + 1)
+  }, [editing, territoryNeighbors, world.territories, world.materials, updateWorld])
+
+  /** Outro azul para o mar, diferente dos mares vizinhos. */
+  const rerollSea = useCallback(
+    (slot: number) => {
+      updateWorld((w) => {
+        const near = territoryNeighbors.get(slot) ?? new Set<number>()
+        const taken = w.territories.filter((t) => t.kind === 'sea' && near.has(t.slot)).map((t) => t.color)
+        const self = w.territories.find((t) => t.slot === slot)
+        // O tom de agora tambem sai da lista: o botao sempre muda alguma coisa.
+        if (self) taken.push(self.color)
+        const color = seaColor(taken, waterColor(w.materials))
+        return { ...w, territories: w.territories.map((t) => (t.slot === slot ? { ...t, color } : t)) }
+      })
+      setPaletteVersion((v) => v + 1)
+    },
+    [updateWorld, territoryNeighbors],
   )
 
   const updateTerritory = useCallback(
@@ -1325,6 +1378,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onCreateTerritory={createTerritory}
           onCreateBiome={createBiome}
           onUpdateTerritory={updateTerritory}
+          onRerollSea={rerollSea}
           onUpdateBiome={updateBiome}
           onDeleteTerritory={(slot) => deleteEntity('territory', slot)}
           onDeleteBiome={(slot) => deleteEntity('biome', slot)}

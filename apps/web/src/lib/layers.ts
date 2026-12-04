@@ -1409,3 +1409,40 @@ export function rollColumns(layer: Uint16Array, width: number, shift: number): U
   }
   return out
 }
+
+/**
+ * Que slots se tocam (lado com lado; a emenda lateral conta, o mapa da a
+ * volta). Serve para regra de vizinho: dois mares que fazem fronteira nao
+ * podem ter a mesma cor.
+ */
+export function slotNeighbors(layer: Uint16Array, width: number, height: number): Map<number, Set<number>> {
+  const pairs = new Set<number>()
+  const add = (a: number, b: number) => pairs.add(a < b ? a * 65536 + b : b * 65536 + a)
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) {
+      const i = row + x
+      const a = layer[i]
+      if (a === 0) continue
+      const right = x < width - 1 ? layer[i + 1] : layer[row]
+      if (right !== 0 && right !== a) add(a, right)
+      if (y < height - 1) {
+        const down = layer[i + width]
+        if (down !== 0 && down !== a) add(a, down)
+      }
+    }
+  }
+  const out = new Map<number, Set<number>>()
+  const link = (a: number, b: number) => {
+    const set = out.get(a)
+    if (set) set.add(b)
+    else out.set(a, new Set([b]))
+  }
+  for (const key of pairs) {
+    const a = Math.floor(key / 65536)
+    const b = key % 65536
+    link(a, b)
+    link(b, a)
+  }
+  return out
+}

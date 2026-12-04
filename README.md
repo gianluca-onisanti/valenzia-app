@@ -450,6 +450,12 @@ anel inclina junto quando você arrasta para cima ou para baixo.
   escondidos, vale a água. Mar também não tem traço de fronteira (a costa
   e os países vizinhos já desenham o contorno); a borda dele só aparece
   selecionado.
+- **Cor dos mares:** mar não tem cor livre (nada de oceano vermelho). Todo
+  mar novo nasce com um azul sorteado perto da cor da água, e na ficha o
+  botão **outro azul** sorteia de novo. A cor pode se repetir entre mares
+  distantes, mas dois mares que fazem fronteira nunca ficam com azuis que se
+  confundem: editando, quando a pintura junta dois mares parecidos, o mais
+  novo ganha outro azul, diferente dos vizinhos.
 - **Zoom no selecionado:** selecionar um país ou bioma (no mapa ou na
   lista) leva a vista até ele, animado: centralizado e com o zoom do
   tamanho dele (o país ocupa uns 60% da tela). Clicar no mar só desmarca;

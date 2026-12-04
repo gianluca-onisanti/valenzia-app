@@ -80,6 +80,8 @@ interface SidebarProps {
   onCreateTerritory: (kind: TerritoryKind) => void
   onCreateBiome: (type: BiomeType) => void
   onUpdateTerritory: (slot: number, patch: Partial<Territory>) => void
+  /** Mar nao tem cor livre: sorteia outro azul, diferente dos vizinhos. */
+  onRerollSea: (slot: number) => void
   onUpdateBiome: (slot: number, patch: Partial<BiomeArea>) => void
   onDeleteTerritory: (slot: number) => void
   onDeleteBiome: (slot: number) => void
@@ -829,7 +831,19 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
           onChange={(name) => props.onUpdateTerritory(t.slot, { name })}
         />
         <div className="swatch-row">
-          {props.editing ? (
+          {props.editing && t.kind === 'sea' ? (
+            // Mar nao escolhe cor livre (nada de oceano vermelho): so outro azul.
+            <>
+              <span className="swatch" style={{ background: t.color }} />
+              <button
+                className="chip"
+                title="Sorteia outro azul perto da agua, diferente dos mares vizinhos"
+                onClick={() => props.onRerollSea(t.slot)}
+              >
+                outro azul
+              </button>
+            </>
+          ) : props.editing ? (
             <ColorInput
               value={t.color}
               onChange={(color) => props.onUpdateTerritory(t.slot, { color })}
