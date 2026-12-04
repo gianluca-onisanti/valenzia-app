@@ -15,7 +15,7 @@ import { cutLayer } from '../lib/tools'
 import { labelAnchors } from '../lib/labels'
 import { IsolatedView } from '../components/IsolatedView'
 import { GlobeView, type GlobeLines } from '../components/GlobeView'
-import { borderStroke, drawScene } from '../lib/vectorPaint'
+import { borderStroke, drawScene, hasBorder } from '../lib/vectorPaint'
 import { BodySettingsDialog } from '../components/BodySettingsDialog'
 import { ReprojectDialog } from '../components/ReprojectDialog'
 import { useBody, type LoadedBody } from '../hooks/useBody'
@@ -435,7 +435,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const palette: Palette = useMemo(() => {
     const maxT = world.territories.reduce((m, t) => Math.max(m, t.slot), 0)
     const territory = new Uint8Array((maxT + 1) * 3 + 3)
+    const borderless = new Uint8Array(maxT + 1)
     for (const t of world.territories) {
+      if (!hasBorder(t)) borderless[t.slot] = 1
       const [r, g, b] = hexToRgb(t.color)
       territory[t.slot * 3] = r
       territory[t.slot * 3 + 1] = g
@@ -449,7 +451,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       biome[b.slot * 3 + 1] = g
       biome[b.slot * 3 + 2] = bl
     }
-    return { ...materialPalette(world.materials), territory, biome }
+    return { ...materialPalette(world.materials), territory, biome, borderless }
   }, [world.territories, world.biomes, world.materials])
 
   /**
@@ -1103,10 +1105,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       borders:
         view.mode === 'biomas'
           ? []
-          : scene.territories.map(({ entity, shape }) => ({
-              loops: shape.loops,
-              color: borderStroke(entity),
-            })),
+          : scene.territories
+              .filter(({ entity }) => hasBorder(entity))
+              .map(({ entity, shape }) => ({
+                loops: shape.loops,
+                color: borderStroke(entity),
+              })),
     }
   }, [view.mode])
 

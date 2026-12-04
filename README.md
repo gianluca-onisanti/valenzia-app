@@ -444,6 +444,12 @@ anel inclina junto quando você arrasta para cima ou para baixo.
   cursor vira a mãozinha de clique (o país já selecionado não levanta). A
   seleção contorna o país por dentro,
   numa versão escura da cor dele.
+- **Mares:** um mar se escolhe pelo **nome** (o texto em itálico): passar o
+  mouse nele o acende e mostra a mãozinha, e clicar o seleciona. Clicar na
+  água fora do nome não abre o oceano inteiro, só desmarca. Com os nomes
+  escondidos, vale a água. Mar também não tem traço de fronteira (a costa
+  e os países vizinhos já desenham o contorno); a borda dele só aparece
+  selecionado.
 - **Zoom no selecionado:** selecionar um país ou bioma (no mapa ou na
   lista) leva a vista até ele, animado: centralizado e com o zoom do
   tamanho dele (o país ocupa uns 60% da tela). Clicar no mar só desmarca;

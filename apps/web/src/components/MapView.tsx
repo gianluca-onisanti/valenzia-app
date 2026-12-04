@@ -233,6 +233,8 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 })
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
+  /** O mar cujo nome esta sob o mouse: o nome acende (ver seaLabelAt). */
+  const [hoverSea, setHoverSea] = useState(0)
   const [draggingPoi, setDraggingPoi] = useState<string | null>(null)
   /** Traco do laco em andamento, em coordenadas da imagem. */
   const lassoRef = useRef<{ x: number; y: number }[] | null>(null)
@@ -303,6 +305,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       if (liftFrame.current !== null) cancelAnimationFrame(liftFrame.current)
     },
     [],
+  )
+
+  const seaSlots = useMemo(
+    () => new Set(world.territories.filter((t) => t.kind === 'sea').map((t) => t.slot)),
+    [world.territories],
   )
 
   /* ------------------------------------------------------------- dimensoes */
@@ -645,7 +652,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       ctx.letterSpacing = label.tracking.toFixed(2) + 'px'
       ctx.strokeStyle = 'rgba(255,255,255,0.9)'
       ctx.lineWidth = Math.max(2, label.size / 4)
-      ctx.fillStyle = label.sea ? '#2b4a5c' : '#1b252f'
+      ctx.fillStyle = label.sea ? (label.slot === hoverSea ? '#0b6a96' : '#2b4a5c') : '#1b252f'
       const lineHeight = label.size * 1.15
       const top = label.y - (lineHeight * (label.lines.length - 1)) / 2
       // O espacamento entra tambem depois da ultima letra: meio passo de volta.
@@ -917,8 +924,27 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   }
 
   /** O que o clique selecionaria aqui: e isso que o mouse levanta. */
+  /**
+   * O mar se escolhe pelo nome: a agua e o fundo de tudo, e clicar nela
+   * (para desmarcar, ou errando a costa) nao pode abrir o oceano inteiro.
+   * Com os nomes escondidos, vale a agua mesmo -- senao nao haveria como.
+   */
+  const seaLabelAt = (x: number, y: number): number => {
+    const sx = x * viewport.scale + viewport.x
+    const sy = y * viewport.scale + viewport.y
+    for (const label of labels.countries) {
+      if (!seaSlots.has(label.slot)) continue
+      const b = label.box
+      if (sx >= b.x0 && sx <= b.x1 && sy >= b.y0 && sy <= b.y1) return label.slot
+    }
+    return 0
+  }
+
   const pickAt = (x: number, y: number): { kind: 'territory' | 'biome'; slot: number } | null => {
-    const slot = slotAt(x, y, territory)
+    const sea = showLabels ? seaLabelAt(x, y) : 0
+    if (sea) return { kind: 'territory', slot: sea }
+    const under = slotAt(x, y, territory)
+    const slot = showLabels && seaSlots.has(under) ? 0 : under
     const bio = slotAt(x, y, biome)
     if (paintLayer === 'biome' && bio) return { kind: 'biome', slot: bio }
     if (slot) return { kind: 'territory', slot }
@@ -942,7 +968,10 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     const hovering = tool === 'select' && !placingPoi && !draggingPoi && (g.mode === 'idle' || (g.mode === 'pan' && !g.moved))
     // O pais ja selecionado fica no chao: o hover e convite a clicar.
     const pick = hovering ? pickAt(point.x, point.y) : null
-    liftTo(pick && isSelected(pick) ? null : pick)
+    // Mar nao levanta (seria o oceano todo subindo): o nome dele acende.
+    const sea = pick?.kind === 'territory' && seaSlots.has(pick.slot) ? pick.slot : 0
+    if (sea !== hoverSea) setHoverSea(sea)
+    liftTo(pick && !sea && !isSelected(pick) ? pick : null)
 
     if (draggingPoi) {
       onMovePoi(draggingPoi, wrapX(Math.round(point.x), base.width), Math.round(point.y))
@@ -1183,6 +1212,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       onPointerUp={onPointerUp}
       onPointerLeave={() => {
         setCursor(null)
+        setHoverSea(0)
         liftTo(null)
       }}
       onContextMenu={(e) => e.preventDefault()}

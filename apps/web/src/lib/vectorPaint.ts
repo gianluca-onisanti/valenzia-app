@@ -103,6 +103,14 @@ export function territoryFill(entity: Territory): Rgb {
   return hexToRgb(entity.color)
 }
 
+/**
+ * Mar nao tem traco de fronteira: a agua continua de um mar para o outro, e a
+ * costa ja e riscada. A borda dele so aparece selecionado.
+ */
+export function hasBorder(entity: Territory): boolean {
+  return entity.kind !== 'sea'
+}
+
 /** O traco da fronteira de um pais: a cor dele, escurecida. */
 export function borderStroke(entity: Territory): string {
   return rgb(territoryFill(entity), 0.45)
@@ -228,6 +236,7 @@ export function drawScene(
     ctx.lineCap = 'round'
     ctx.lineWidth = BORDER_WIDTH / scale
     for (const { entity, shape } of territories) {
+      if (!hasBorder(entity)) continue
       ctx.strokeStyle = borderStroke(entity)
       ctx.stroke(strokePath(shape, options.base.width))
     }
@@ -402,7 +411,7 @@ function liftBody(
   }
   ctx.restore()
 
-  if (target.kind === 'territory' && view.showBorders) {
+  if (target.kind === 'territory' && view.showBorders && hasBorder(entity as Territory)) {
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
     ctx.lineWidth = BORDER_WIDTH / scale
@@ -508,7 +517,7 @@ export function sceneToSvg(scene: Scene, options: DrawOptions & { only: number }
     })
   }
 
-  const border = view.showBorders
+  const border = view.showBorders && hasBorder(entry.entity)
     ? '<path d="' + entry.shape.d + '" fill="none" stroke="' + rgb(fill, 0.45) +
       '" stroke-width="1.2" stroke-linejoin="round"/>'
     : ''

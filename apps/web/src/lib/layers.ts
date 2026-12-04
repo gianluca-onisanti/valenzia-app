@@ -621,6 +621,8 @@ export interface Palette {
   /** Cor por slot, em triplas; indice = slot * 3. */
   territory: Uint8Array
   biome: Uint8Array
+  /** Slots sem traco de fronteira (os mares), 1 = sem; ausente = todos tem. */
+  borderless?: Uint8Array
 }
 
 /** Cor para pixel de terreno com codigo sem material: um cinza neutro. */
@@ -796,7 +798,7 @@ function composeInto(
         b *= 0.42
       }
 
-      if (view.showBorders && slot !== 0) {
+      if (view.showBorders && slot !== 0 && !palette.borderless?.[slot]) {
         const differs =
           territory[left] !== slot ||
           territory[right] !== slot ||
