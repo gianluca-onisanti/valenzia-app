@@ -395,6 +395,30 @@ desenho das faixas e falhas sem mudar as cores. O gigante gasoso já nasce
 com anéis. No globo, a metade de trás do anel passa atrás do planeta, e o
 anel inclina junto quando você arrasta para cima ou para baixo.
 
+### Nomes no mapa
+
+- **Onde:** o nome de um país vai para o ponto mais "fundo" dele, o centro
+  do maior círculo que cabe dentro, e não para o centro de massa. O centro de
+  massa cai no mar em países em C e na emenda em países que cruzam o mapa.
+- **Tamanho:** a letra cresce devagar com o país. Dobrar o tamanho na tela
+  soma uns 3px, de 10 a 18px. Um império fica só um pouco maior que um país
+  médio.
+- **Encaixe:**
+  - um nome longo quebra em duas linhas, ou encolhe, para caber na largura
+    do país;
+  - em país grande com folga, as letras se espaçam, como num atlas.
+- **Colisões:**
+  - nenhum nome pisa em outro;
+  - o maior tem a vez, e o menor desvia para cima ou para baixo, ou some
+    até o zoom abrir espaço;
+  - nenhum nome sai pela borda do mapa.
+- **Pontos:** o nome de um ponto vai à direita do alfinete; ocupado, à
+  esquerda; sem lugar, só o alfinete fica. A capital tem a vez antes da
+  ruína.
+- **Hover:** passar o mouse por um país o levanta de leve, com sombra, e o
+  cursor vira a mãozinha de clique. A seleção contorna o país por dentro,
+  numa versão escura da cor dele.
+
 ### Pontos
 
 O país de um ponto **não é um campo**: ele é lido da pintura na coordenada
