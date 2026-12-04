@@ -547,14 +547,12 @@ export interface SlotMeasure {
   /** Area real, somando a area de cada pixel (que encolhe rumo aos polos). */
   km2: number
   bbox: Rect
-  sumX: number
-  sumY: number
 }
 
 /**
  * Quantos pixels cada slot ocupa -- e quantos km2, com `rowArea` (a area de
- * um pixel em cada linha, ver pixelAreaByRow) -- para mostrar area e achar
- * o centro.
+ * um pixel em cada linha, ver pixelAreaByRow) -- para mostrar area e a
+ * caixa (o lugar do nome vem de labelAnchors).
  */
 export function measureSlots(
   layer: Uint16Array,
@@ -569,13 +567,11 @@ export function measureSlots(
     const y = (i - x) / width
     let s = stats.get(slot)
     if (!s) {
-      s = { area: 0, km2: 0, bbox: rectOf(x, y, x, y), sumX: 0, sumY: 0 }
+      s = { area: 0, km2: 0, bbox: rectOf(x, y, x, y) }
       stats.set(slot, s)
     }
     s.area++
     if (rowArea) s.km2 += rowArea[y]
-    s.sumX += x
-    s.sumY += y
     if (x < s.bbox.x0) s.bbox.x0 = x
     if (x > s.bbox.x1) s.bbox.x1 = x
     if (y < s.bbox.y0) s.bbox.y0 = y
@@ -613,37 +609,6 @@ export function measurePhases(base: MapBase, rowArea?: Float64Array): PhaseTotal
     if (rowArea) totals.km2[key] += rowArea[(i / width) | 0]
   }
   return totals
-}
-
-/**
- * Procura um ponto que realmente pertenca ao slot, perto do centro de massa.
- * O centro puro cai fora em paises com formato de C, entao caminhamos em
- * espiral ate achar pixel do slot.
- */
-export function anchorOf(
-  layer: Uint16Array,
-  width: number,
-  height: number,
-  slot: number,
-  stats: SlotMeasure,
-): [number, number] {
-  const cx = Math.round(stats.sumX / stats.area)
-  const cy = Math.round(stats.sumY / stats.area)
-  if (layer[cy * width + cx] === slot) return [cx, cy]
-  const maxR = Math.max(
-    stats.bbox.x1 - stats.bbox.x0,
-    stats.bbox.y1 - stats.bbox.y0,
-  )
-  for (let r = 4; r <= maxR; r += 4) {
-    for (let a = 0; a < 16; a++) {
-      const angle = (a / 16) * Math.PI * 2
-      const x = Math.round(cx + Math.cos(angle) * r)
-      const y = Math.round(cy + Math.sin(angle) * r)
-      if (x < 0 || y < 0 || x >= width || y >= height) continue
-      if (layer[y * width + x] === slot) return [x, y]
-    }
-  }
-  return [cx, cy]
 }
 
 /* --------------------------------------------------------------- desenho */

@@ -50,7 +50,8 @@ import {
   type Scene,
   type Shape,
 } from '../lib/vectorPaint'
-import { POI_TYPES } from '../lib/poiTypes'
+import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
+import { layoutLabels, type PoiSide } from '../lib/labels'
 import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
 
@@ -65,7 +66,10 @@ export interface SlotStats {
   /** Area real em km2, pelo raio do corpo. */
   km2: number
   bbox: Rect
+  /** O ponto mais fundo do slot (ver labelAnchors): onde o nome entra. */
   anchor: [number, number]
+  /** Largura do slot na linha do anchor, em pixels do mapa. */
+  span: number
 }
 
 export interface MapViewHandle {
@@ -147,6 +151,21 @@ interface MapViewProps {
   showLabels: boolean
   /** Linhas de latitude e faixas polares: onde o globo espreme o desenho. */
   showGuides: boolean
+}
+
+/** Fonte dos nomes de pais e de mar (italico): a mesma na medida e no desenho. */
+function labelFont(size: number, sea: boolean): string {
+  return (sea ? 'italic 600 ' : '600 ') + size.toFixed(1) + 'px Inter, Segoe UI, sans-serif'
+}
+/** A fonte do nome de um ponto, igual a de .poi-name no CSS. */
+const POI_NAME_FONT = '600 11.5px Inter, Segoe UI, sans-serif'
+/** Abaixo deste zoom os pontos ficam so com o alfinete. */
+const POI_NAME_ZOOM = 0.45
+
+let measureCtx: CanvasRenderingContext2D | null = null
+function measurer(): CanvasRenderingContext2D | null {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d')
+  return measureCtx
 }
 
 function clamp(v: number, lo: number, hi: number) {
@@ -585,33 +604,25 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
     if (showGuides) drawLatitudeGuides(ctx, base.width * scale, base.height * scale, x, y, size.w)
 
-    if (showLabels) {
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      for (const entity of world.territories) {
-        const stats = territoryStats.get(entity.slot)
-        if (!stats) continue
-        const [ax, ay] = entity.labelPos ?? stats.anchor
-        const sx = ax * scale + x
-        const sy = ay * scale + y
-        if (sx < -90 || sy < -40 || sx > size.w + 90 || sy > size.h + 40) continue
-        const screenArea = stats.area * scale * scale
-        if (screenArea < 900) continue
-        const fontSize = clamp(Math.sqrt(screenArea) / 7, 9, 26)
-        const sea = entity.kind !== 'country'
-        ctx.font =
-          (sea ? 'italic 600 ' : '600 ') +
-          fontSize.toFixed(1) +
-          'px Inter, Segoe UI, sans-serif'
-        const text = sea ? entity.name : entity.name.toUpperCase()
-        ctx.lineJoin = 'round'
-        ctx.strokeStyle = 'rgba(255,255,255,0.9)'
-        ctx.lineWidth = Math.max(2, fontSize / 4)
-        ctx.strokeText(text, sx, sy)
-        ctx.fillStyle = sea ? '#2b4a5c' : '#1b252f'
-        ctx.fillText(text, sx, sy)
-      }
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineJoin = 'round'
+    for (const label of labels.countries) {
+      ctx.font = labelFont(label.size, label.sea)
+      ctx.letterSpacing = label.tracking.toFixed(2) + 'px'
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+      ctx.lineWidth = Math.max(2, label.size / 4)
+      ctx.fillStyle = label.sea ? '#2b4a5c' : '#1b252f'
+      const lineHeight = label.size * 1.15
+      const top = label.y - (lineHeight * (label.lines.length - 1)) / 2
+      // O espacamento entra tambem depois da ultima letra: meio passo de volta.
+      const lx = label.x + label.tracking / 2
+      label.lines.forEach((line, k) => {
+        ctx.strokeText(line, lx, top + k * lineHeight)
+        ctx.fillText(line, lx, top + k * lineHeight)
+      })
     }
+    ctx.letterSpacing = '0px'
 
     // Traco do laco em andamento, ja mostrando a volta que vai fechar.
     const lasso = lassoRef.current
@@ -995,6 +1006,56 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     [world.pois, visiblePoiTypes, showPois],
   )
 
+  /** Nomes de paises e de pontos, ja sem se atropelar (ver layoutLabels). */
+  const labels = useMemo(() => {
+    const ctx = measurer()
+    const empty = { countries: [], poiSides: new Map<string, PoiSide>() }
+    if (!ctx || !size.w) return empty
+    const countries = showLabels
+      ? world.territories.flatMap((entity) => {
+          const stats = territoryStats.get(entity.slot)
+          if (!stats) return []
+          return [
+            {
+              slot: entity.slot,
+              name: entity.name,
+              sea: entity.kind !== 'country',
+              anchor: entity.labelPos ?? stats.anchor,
+              area: stats.area,
+              // Rotulo posto a mao: a largura medida no ponto automatico nao vale.
+              span: entity.labelPos ? 0 : stats.span,
+              selected: selection?.kind === 'territory' && selection.slot === entity.slot,
+            },
+          ]
+        })
+      : []
+    const pois = visiblePois.map((poi) => ({
+      id: poi.id,
+      name: poi.name,
+      x: poi.x * viewport.scale + viewport.x,
+      y: poi.y * viewport.scale + viewport.y,
+      rank: POI_TYPE_LIST.indexOf(poi.type),
+      selected: selection?.kind === 'poi' && selection.id === poi.id,
+    }))
+    return layoutLabels(
+      countries,
+      pois,
+      { ...viewport, w: size.w, h: size.h, mapWidth: base.width },
+      (text, px, sea, tracking) => {
+        ctx.font = labelFont(px, sea)
+        ctx.letterSpacing = tracking + 'px'
+        return ctx.measureText(text).width
+      },
+      viewport.scale > POI_NAME_ZOOM
+        ? (text) => {
+            ctx.font = POI_NAME_FONT
+            ctx.letterSpacing = '0px'
+            return ctx.measureText(text).width
+          }
+        : null,
+    )
+  }, [showLabels, world.territories, territoryStats, visiblePois, viewport, size, selection, base.width])
+
   const cursorStyle =
     placingPoi || areaTool
       ? 'crosshair'
@@ -1031,6 +1092,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
             poi={poi}
             viewport={viewport}
             selected={selection?.kind === 'poi' && selection.id === poi.id}
+            nameSide={labels.poiSides.get(poi.id) ?? null}
             onPress={(event) => {
               onSelect({ kind: 'poi', id: poi.id })
               if (canMovePoi) {
@@ -1061,10 +1123,12 @@ interface PoiMarkerProps {
   poi: Poi
   viewport: Viewport
   selected: boolean
+  /** De que lado do alfinete vai o nome; null = sem nome (falta espaco). */
+  nameSide: PoiSide
   onPress: (event: React.PointerEvent) => void
 }
 
-function PoiMarker({ poi, viewport, selected, onPress }: PoiMarkerProps) {
+function PoiMarker({ poi, viewport, selected, nameSide, onPress }: PoiMarkerProps) {
   const info = POI_TYPES[poi.type]
   return (
     <div
@@ -1080,7 +1144,11 @@ function PoiMarker({ poi, viewport, selected, onPress }: PoiMarkerProps) {
           {info.glyph}
         </svg>
       </span>
-      {viewport.scale > 0.45 && <span className="poi-name">{poi.name}</span>}
+      {nameSide && (
+        <span className={'poi-name' + (nameSide === 'left' ? ' poi-name--left' : '')}>
+          {poi.name}
+        </span>
+      )}
     </div>
   )
 }

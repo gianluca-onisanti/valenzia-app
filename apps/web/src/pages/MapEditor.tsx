@@ -12,6 +12,7 @@ import { Sidebar } from '../components/Sidebar'
 import { Toolbar } from '../components/Toolbar'
 import { ToolDock, BRUSH_MAX, BRUSH_MIN } from '../components/ToolDock'
 import { cutLayer } from '../lib/tools'
+import { labelAnchors } from '../lib/labels'
 import { IsolatedView } from '../components/IsolatedView'
 import { GlobeView, type GlobeLines } from '../components/GlobeView'
 import { borderStroke, drawScene } from '../lib/vectorPaint'
@@ -22,7 +23,6 @@ import { BIOMES, COUNTRY_COLORS, SEA_COLORS, ZONE_COLORS } from '../lib/biomes'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 import {
   Journal,
-  anchorOf,
   cleanLayer,
   clearSlot,
   composeIntoTexture,
@@ -363,13 +363,16 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const recomputeStats = useCallback(() => {
     const build = (layer: Uint16Array) => {
       const raw = measureSlots(layer, base.width, rowArea)
+      const anchors = labelAnchors(layer, base.width, base.height)
       const out = new Map<number, SlotStats>()
       for (const [slot, s] of raw) {
+        const a = anchors.get(slot)
         out.set(slot, {
           area: s.area,
           km2: s.km2,
           bbox: s.bbox,
-          anchor: anchorOf(layer, base.width, base.height, slot, s),
+          anchor: a?.anchor ?? [s.bbox.x0, s.bbox.y0],
+          span: a?.span ?? 1,
         })
       }
       return out

@@ -532,6 +532,12 @@ kbd {
     0 0 4px #fff;
 }
 
+/* Sem lugar a direita (outro nome ou alfinete), o nome vai para a esquerda. */
+.poi-name--left {
+  left: auto;
+  right: calc(100% + 5px);
+}
+
 /* ---------------------------------------------------------------- painel */
 
 .panel {
