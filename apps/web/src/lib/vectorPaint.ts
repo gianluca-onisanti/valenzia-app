@@ -208,7 +208,7 @@ export function drawScene(
 }
 
 /** Quanto a borda do pais levantado anda, em pixels de tela. */
-const LIFT_PX = 3
+const LIFT_PX = 4.5
 
 /**
  * O pais (ou bioma) sob o mouse, levantado: um pouco maior, com sombra,
@@ -234,7 +234,7 @@ export function drawLifted(
   const cx = (x0 + x1) / 2
   const cy = (y0 + y1) / 2
   const radius = (Math.max(x1 - x0, y1 - y0) * scale) / 2
-  const grow = 1 + Math.min(0.03, Math.max(0.004, LIFT_PX / Math.max(radius, 1))) * t
+  const grow = 1 + Math.min(0.042, Math.max(0.006, LIFT_PX / Math.max(radius, 1))) * t
 
   ctx.save()
   ctx.translate(cx, cy)
@@ -244,8 +244,8 @@ export function drawLifted(
   // A sombra sai de um preenchimento por baixo; o miolo cobre a tinta dele.
   ctx.save()
   ctx.shadowColor = 'rgba(0,0,0,' + (0.38 * t).toFixed(3) + ')'
-  ctx.shadowBlur = 10 * t
-  ctx.shadowOffsetY = 3 * t
+  ctx.shadowBlur = 13 * t
+  ctx.shadowOffsetY = 4 * t
   ctx.fillStyle = entityColor(entity)
   ctx.fill(shape.path)
   ctx.restore()
