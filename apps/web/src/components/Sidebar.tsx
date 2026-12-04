@@ -20,6 +20,7 @@ import type {
   World,
 } from '../types'
 import type { SlotStats } from './MapView'
+import type { FrameTarget } from '../lib/framing'
 import { ColorInput, RangeInput } from './DeferredInput'
 import type { PhaseTotals, SliverReport, SpeckReport } from '../lib/layers'
 import { BIOMES, BIOME_TYPES } from '../lib/biomes'
@@ -74,6 +75,8 @@ interface SidebarProps {
   onSelect: (selection: Selection) => void
   onPaintWith: (layer: PaintLayer, slot: number) => void
   onFocus: (x: number, y: number, scale?: number) => void
+  /** Centraliza o pais (ou bioma) e ajusta o zoom ao tamanho dele. */
+  onFrame: (target: FrameTarget) => void
   onCreateTerritory: (kind: TerritoryKind) => void
   onCreateBiome: (type: BiomeType) => void
   onUpdateTerritory: (slot: number, patch: Partial<Territory>) => void
@@ -269,7 +272,7 @@ function ListPanel(props: SidebarProps) {
                   onClick={() => {
                     props.onSelect({ kind: 'territory', slot: entity.slot })
                     if (props.editing) props.onPaintWith('territory', entity.slot)
-                    if (stats) props.onFocus(stats.anchor[0], stats.anchor[1])
+                    if (stats) props.onFrame(stats)
                   }}
                 >
                   <span className="dot" style={{ background: entity.color }} />
@@ -343,7 +346,7 @@ function ListPanel(props: SidebarProps) {
                       onClick={() => {
                         props.onSelect({ kind: 'biome', slot: biome.slot })
                         if (props.editing) props.onPaintWith('biome', biome.slot)
-                        if (stats) props.onFocus(stats.anchor[0], stats.anchor[1])
+                        if (stats) props.onFrame(stats)
                       }}
                     >
                       <span className="dot" style={{ background: BIOMES[biome.type].color }} />

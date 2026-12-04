@@ -54,12 +54,15 @@ import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 import { layoutLabels, type PoiSide } from '../lib/labels'
 import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
+import { frameBetween, frameDuration, frameFor, type Frame, type FrameTarget } from '../lib/framing'
 
 const MAX_SCALE = 12
 /** O pais sob o mouse sobe e desce nestes tempos. */
 const LIFT_IN_MS = 160
 const LIFT_OUT_MS = 220
 const MIN_ZOOM_FACTOR = 0.8
+/** Enquadrando um pais, o zoom nao passa deste tanto do mapa inteiro. */
+const FRAME_MAX_FACTOR = 16
 
 export interface SlotStats {
   area: number
@@ -76,6 +79,8 @@ export interface MapViewHandle {
   fit(): void
   zoomBy(factor: number): void
   focusOn(x: number, y: number, scale?: number): void
+  /** Centraliza o pais (ou bioma) e ajusta o zoom ao tamanho dele, animado. */
+  frame(target: FrameTarget): void
   /**
    * Repinta a textura: um retangulo, ou o mapa inteiro se vier null. Com
    * `terrain`, o chao (usado pelo desenho vetorial) e repintado junto.
@@ -681,8 +686,31 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     [base],
   )
 
+  const stopAnimation = useCallback(() => {
+    if (animation.current) cancelAnimationFrame(animation.current)
+    animation.current = null
+  }, [])
+
+  /** Leva a vista ate `target`, com o zoom proporcional (ver frameBetween). */
+  const animateTo = (target: Frame) => {
+    stopAnimation()
+    const from = { ...viewport }
+    const view = { w: size.w, h: size.h }
+    const duration = frameDuration(from, target, view)
+    const start = performance.now()
+    const step = (now: number) => {
+      const t = (now - start) / duration
+      // Raster durante o caminho, vetor afiado ao chegar (ver busyRef).
+      markBusy()
+      setViewport(frameBetween(from, target, view, t))
+      animation.current = t < 1 ? requestAnimationFrame(step) : null
+    }
+    animation.current = requestAnimationFrame(step)
+  }
+
   const zoomAt = useCallback(
     (factor: number, cx: number, cy: number) => {
+      stopAnimation()
       markBusy()
       setViewport((vp) => {
         const next = clamp(vp.scale * factor, fitScale * MIN_ZOOM_FACTOR, MAX_SCALE)
@@ -690,7 +718,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         return { scale: next, x: cx - (cx - vp.x) * ratio, y: cy - (cy - vp.y) * ratio }
       })
     },
-    [fitScale, markBusy],
+    [fitScale, markBusy, stopAnimation],
   )
 
   useImperativeHandle(
@@ -736,26 +764,18 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         }
       },
       focusOn: (tx: number, ty: number, scale?: number) => {
-        if (animation.current) cancelAnimationFrame(animation.current)
         const targetScale = scale ?? Math.max(viewport.scale, fitScale * 3)
-        const target = {
+        animateTo({
           scale: targetScale,
           x: size.w / 2 - tx * targetScale,
           y: size.h / 2 - ty * targetScale,
-        }
-        const from = { ...viewport }
-        const start = performance.now()
-        const step = (now: number) => {
-          const t = clamp((now - start) / 420, 0, 1)
-          const e = 1 - Math.pow(1 - t, 3)
-          setViewport({
-            x: from.x + (target.x - from.x) * e,
-            y: from.y + (target.y - from.y) * e,
-            scale: from.scale + (target.scale - from.scale) * e,
-          })
-          if (t < 1) animation.current = requestAnimationFrame(step)
-        }
-        animation.current = requestAnimationFrame(step)
+        })
+      },
+      frame: (target: FrameTarget) => {
+        if (!size.w || !size.h) return
+        animateTo(
+          frameFor(target, base.width, size, fitScale, Math.min(MAX_SCALE, fitScale * FRAME_MAX_FACTOR)),
+        )
       },
     }),
     // Sem lista: a pincelada de fora tem de ver a tinta e a camada de agora.
@@ -818,6 +838,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
   const onPointerDown = (event: React.PointerEvent) => {
     const g = gesture.current
+    stopAnimation()
     ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
     const armed = event.button === 0 && !placingPoi
     const wantsLasso = armed && areaTool && temTinta

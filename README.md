@@ -431,6 +431,10 @@ anel inclina junto quando você arrasta para cima ou para baixo.
 - **Hover:** passar o mouse por um país o levanta de leve, com sombra, e o
   cursor vira a mãozinha de clique. A seleção contorna o país por dentro,
   numa versão escura da cor dele.
+- **Zoom no selecionado:** selecionar um país ou bioma (no mapa ou na
+  lista) leva a vista até ele, animado: centralizado e com o zoom do
+  tamanho dele (o país ocupa uns 60% da tela). Clicar no mar só desmarca;
+  clicar ou rolar o mapa no meio do caminho interrompe a animação.
 
 ### Pontos
 

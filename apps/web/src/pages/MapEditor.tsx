@@ -793,6 +793,21 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     return (slot: number) => bits.get(slot) ?? 0
   }, [world.territories])
 
+  /**
+   * Clique no mapa: seleciona e, sendo pais ou bioma, leva a vista ate ele --
+   * centralizado, com o zoom do tamanho dele. Clicar no mar so desmarca.
+   */
+  const selectOnMap = useCallback(
+    (next: Selection) => {
+      setSelection(next)
+      if (next?.kind === 'territory' || next?.kind === 'biome') {
+        const stats = (next.kind === 'territory' ? territoryStats : biomeStats).get(next.slot)
+        if (stats) mapRef.current?.frame(stats)
+      }
+    },
+    [territoryStats, biomeStats],
+  )
+
   const countSlivers = useCallback(
     () => territorySlivers(layers.territory, base, SLIVER_MAX, sliverArgs()),
     [layers, base, sliverArgs],
@@ -1207,7 +1222,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           erasing={erasing}
           selection={selection}
           territoryStats={territoryStats}
-          onSelect={setSelection}
+          onSelect={selectOnMap}
           onStrokeEnd={onStrokeEnd}
           placingPoi={placingPoi}
           onPlacePoi={placePoi}
@@ -1302,6 +1317,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             setTool('lasso')
           }}
           onFocus={(x, y, scale) => mapRef.current?.focusOn(x, y, scale)}
+          onFrame={(stats) => mapRef.current?.frame(stats)}
           onCreateTerritory={createTerritory}
           onCreateBiome={createBiome}
           onUpdateTerritory={updateTerritory}
