@@ -207,6 +207,102 @@ export function drawScene(
   }
 }
 
+/** Quanto a borda do pais levantado anda, em pixels de tela. */
+const LIFT_PX = 3
+
+/**
+ * O pais (ou bioma) sob o mouse, levantado: um pouco maior, com sombra,
+ * por cima dos vizinhos. `t` vai de 0 (no chao) a 1 (levantado); quem chama
+ * anima. Com `raster`, o miolo vem dessa imagem (durante o arrasto do mapa,
+ * quando o vetor nao e desenhado); sem ela, das mesmas camadas do vetor.
+ */
+export function drawLifted(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  options: DrawOptions,
+  target: { kind: 'territory' | 'biome'; slot: number },
+  t: number,
+  raster?: CanvasImageSource,
+): void {
+  const list: SceneEntry<Territory | BiomeArea>[] =
+    target.kind === 'territory' ? scene.territories : scene.biomes
+  const found = list.find((e) => e.entity.slot === target.slot)
+  if (!found || t <= 0) return
+  const { view, scale, selection } = options
+  const { shape, entity } = found
+  const [x0, y0, x1, y1] = shape.bounds
+  const cx = (x0 + x1) / 2
+  const cy = (y0 + y1) / 2
+  const radius = (Math.max(x1 - x0, y1 - y0) * scale) / 2
+  const grow = 1 + Math.min(0.03, Math.max(0.004, LIFT_PX / Math.max(radius, 1))) * t
+
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.scale(grow, grow)
+  ctx.translate(-cx, -cy)
+
+  // A sombra sai de um preenchimento por baixo; o miolo cobre a tinta dele.
+  ctx.save()
+  ctx.shadowColor = 'rgba(0,0,0,' + (0.38 * t).toFixed(3) + ')'
+  ctx.shadowBlur = 10 * t
+  ctx.shadowOffsetY = 3 * t
+  ctx.fillStyle = entityColor(entity)
+  ctx.fill(shape.path)
+  ctx.restore()
+
+  ctx.save()
+  ctx.clip(shape.path)
+  if (raster) ctx.drawImage(raster, 0, 0)
+  else {
+    if (scene.terrain) {
+      const smoothing = ctx.imageSmoothingEnabled
+      ctx.imageSmoothingEnabled = true
+      ctx.drawImage(scene.terrain, 0, 0)
+      ctx.imageSmoothingEnabled = smoothing
+    }
+    const showTerritory = view.mode !== 'biomas'
+    const showBiomes = view.mode !== 'politica'
+    if (showTerritory) {
+      const own = target.kind === 'territory' ? [found] : scene.territories
+      for (const e of own) {
+        if (!overlaps(e.shape.bounds, shape.bounds)) continue
+        ctx.fillStyle = (e.entity as Territory).color
+        ctx.fill(e.shape.path)
+      }
+    }
+    if (showBiomes) {
+      for (const { entity: b, shape: bs } of scene.biomes) {
+        if (!overlaps(bs.bounds, shape.bounds)) continue
+        const color = BIOMES[b.type].color
+        if (view.mode === 'mista') hatch(ctx, bs, color, BIOME_HATCH / 100)
+        else {
+          ctx.globalAlpha = BIOME_FLAT / 100
+          ctx.fillStyle = color
+          ctx.fill(bs.path)
+          ctx.globalAlpha = 1
+        }
+      }
+    }
+  }
+  ctx.restore()
+
+  if (target.kind === 'territory' && view.showBorders) {
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.lineWidth = BORDER_WIDTH / scale
+    ctx.strokeStyle = borderStroke(entity as Territory)
+    ctx.stroke(shape.path)
+  }
+  if (selection && selection.kind === target.kind && selection.slot === target.slot) {
+    drawSelection(ctx, shape, entityColor(entity), scale)
+  }
+  ctx.restore()
+}
+
+function overlaps(a: Shape['bounds'], b: Shape['bounds']): boolean {
+  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
 /** A cor de um pais ou bioma, como aparece no mapa. */
 export function entityColor(entity: Territory | BiomeArea): string {
   return 'type' in entity ? BIOMES[entity.type].color : entity.color

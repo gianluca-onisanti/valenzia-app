@@ -43,6 +43,7 @@ import {
 import { traceCoast, traceLayer } from '../lib/trace'
 import {
   SELECT_DARKEN,
+  drawLifted,
   drawScene,
   entityColor,
   toShape,
@@ -54,6 +55,9 @@ import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
 
 const MAX_SCALE = 12
+/** O pais sob o mouse sobe e desce nestes tempos. */
+const LIFT_IN_MS = 160
+const LIFT_OUT_MS = 220
 const MIN_ZOOM_FACTOR = 0.8
 
 export interface SlotStats {
@@ -229,6 +233,49 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   }, [])
   const [, bumpFrame] = useState(0)
   const animation = useRef<number | null>(null)
+
+  /**
+   * Paises levantados pelo mouse: o de baixo do cursor sobe, o que ficou para
+   * tras desce -- os dois animados, entao pode haver mais de um no ar.
+   */
+  const lifts = useRef(new Map<string, { kind: 'territory' | 'biome'; slot: number; t: number; up: boolean }>())
+  const liftFrame = useRef<number | null>(null)
+  const liftTo = useCallback((target: { kind: 'territory' | 'biome'; slot: number } | null) => {
+    const key = target ? target.kind + ':' + target.slot : null
+    let changed = false
+    for (const [k, lift] of lifts.current) {
+      const up = k === key
+      if (lift.up !== up) {
+        lift.up = up
+        changed = true
+      }
+    }
+    if (target && key && !lifts.current.has(key)) {
+      lifts.current.set(key, { ...target, t: 0, up: true })
+      changed = true
+    }
+    if (!changed || liftFrame.current !== null) return
+    let last = performance.now()
+    const step = (now: number) => {
+      const dt = now - last
+      last = now
+      let moving = false
+      for (const [k, lift] of lifts.current) {
+        lift.t = clamp(lift.t + (lift.up ? dt / LIFT_IN_MS : -dt / LIFT_OUT_MS), 0, 1)
+        if (!lift.up && lift.t === 0) lifts.current.delete(k)
+        else if (lift.up ? lift.t < 1 : true) moving = true
+      }
+      bumpFrame((n) => n + 1)
+      liftFrame.current = moving ? requestAnimationFrame(step) : null
+    }
+    liftFrame.current = requestAnimationFrame(step)
+  }, [])
+  useEffect(
+    () => () => {
+      if (liftFrame.current !== null) cancelAnimationFrame(liftFrame.current)
+    },
+    [],
+  )
 
   /* ------------------------------------------------------------- dimensoes */
   useLayoutEffect(() => {
@@ -517,6 +564,23 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       }
     }
 
+    // O pais sob o mouse, levantado. Por ultimo o que esta subindo, para
+    // ficar por cima do que esta descendo.
+    if (scene && lifts.current.size > 0 && (vector || !staleRef.current)) {
+      const ordered = [...lifts.current.values()].sort((a, b) => Number(a.up) - Number(b.up))
+      for (const lift of ordered) {
+        const eased = 1 - Math.pow(1 - lift.t, 3)
+        drawLifted(
+          ctx,
+          vector ? { ...scene, terrain: ground.canvas } : scene,
+          { base, materials, view, scale, selection },
+          lift,
+          eased,
+          vector ? undefined : composite.canvas,
+        )
+      }
+    }
+
     ctx.restore()
 
     if (showGuides) drawLatitudeGuides(ctx, base.width * scale, base.height * scale, x, y, size.w)
@@ -772,10 +836,22 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     g.originY = viewport.y
   }
 
+  /** O que o clique selecionaria aqui: e isso que o mouse levanta. */
+  const pickAt = (x: number, y: number): { kind: 'territory' | 'biome'; slot: number } | null => {
+    const slot = slotAt(x, y, territory)
+    const bio = slotAt(x, y, biome)
+    if (paintLayer === 'biome' && bio) return { kind: 'biome', slot: bio }
+    if (slot) return { kind: 'territory', slot }
+    if (bio) return { kind: 'biome', slot: bio }
+    return null
+  }
+
   const onPointerMove = (event: React.PointerEvent) => {
     const g = gesture.current
     const point = toImage(event.clientX, event.clientY)
     setCursor(point)
+    const hovering = tool === 'select' && !placingPoi && !draggingPoi && (g.mode === 'idle' || (g.mode === 'pan' && !g.moved))
+    liftTo(hovering ? pickAt(point.x, point.y) : null)
 
     if (draggingPoi) {
       onMovePoi(draggingPoi, Math.round(point.x), Math.round(point.y))
@@ -894,12 +970,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           finishStroke(journal, dirty)
         }
       } else {
-        const slot = slotAt(x, y, territory)
-        const bio = slotAt(x, y, biome)
-        if (paintLayer === 'biome' && bio) onSelect({ kind: 'biome', slot: bio })
-        else if (slot) onSelect({ kind: 'territory', slot })
-        else if (bio) onSelect({ kind: 'biome', slot: bio })
-        else onSelect(null)
+        onSelect(pickAt(x, y))
       }
     }
     g.mode = 'idle'
@@ -932,7 +1003,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       : tool === 'bucket'
         ? 'cell'
         : tool === 'select'
-          ? 'default'
+          ? cursor && !draggingPoi && pickAt(cursor.x, cursor.y)
+            ? 'pointer'
+            : 'default'
           : 'grab'
 
   return (
@@ -943,7 +1016,10 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerLeave={() => setCursor(null)}
+      onPointerLeave={() => {
+        setCursor(null)
+        liftTo(null)
+      }}
       onContextMenu={(e) => e.preventDefault()}
     >
       <canvas ref={canvasRef} style={{ width: size.w, height: size.h }} />
