@@ -13,6 +13,7 @@ import {
   rectOf,
   replaceValue,
   stampDisc,
+  stampStroke,
   syncPhases,
   terrainSpecks,
   territorySlivers,
@@ -230,6 +231,38 @@ describe('estencil por fase', () => {
     expect(base.terrain[4 * 8 + 3]).toBe(1) // era mar
     journal.revert(base.terrain)
     expect(base.terrain[4 * 8 + 3]).toBe(0)
+  })
+})
+
+describe('pincel fino (raio < 1)', () => {
+  it('pinta um pixel so e liga a diagonal pelos lados (4 vizinhos)', () => {
+    const W = 40
+    const base = createMapBase(W, 40)
+    const t = base.terrain
+    expect(stampDisc(t, base, 5.2, 5.4, 0.5, 1, null)).toEqual(rectOf(5, 5, 5, 5))
+    expect(t.reduce((n, v) => n + (v === 1 ? 1 : 0), 0)).toBe(1)
+    t.fill(0)
+    const journal = new Journal()
+    stampStroke(t, base, 2, 3, 30, 17, 0.5, 1, null, journal)
+    const painted = t.reduce((n, v) => n + (v === 1 ? 1 : 0), 0)
+    // |dx| + |dy| + 1 pixels: nem mais grosso, nem com buraco.
+    expect(painted).toBe(28 + 14 + 1)
+    // Um componente so pelos 4 vizinhos.
+    const seen = new Set([3 * W + 2])
+    const queue = [3 * W + 2]
+    while (queue.length) {
+      const i = queue.pop()!
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (t[j] === 1 && !seen.has(j)) {
+          seen.add(j)
+          queue.push(j)
+        }
+      }
+    }
+    expect(seen.size).toBe(painted)
+    expect(t[17 * W + 30]).toBe(1)
+    journal.revert(t)
+    expect(t.every((v) => v === 0)).toBe(true)
   })
 })
 

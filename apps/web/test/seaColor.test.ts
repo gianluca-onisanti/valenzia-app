@@ -1,46 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { isSeaBlue, seaColor, seaHue, tooClose } from '../src/lib/seaColor'
+import { SEA_FALLBACK, seaColorOf, withSeaWater } from '../src/lib/seaColor'
+import type { Material, Territory } from '../src/types'
 import { slotNeighbors } from '../src/lib/layers'
 
-/** Sorteio repetivel, para o teste nao depender da sorte. */
-function seeded(seed: number) {
-  let s = seed
-  return () => {
-    s = (s * 1664525 + 1013904223) % 4294967296
-    return s / 4294967296
-  }
-}
+const water = { code: 1, name: 'Mar', color: '#5fdbff', phase: 'liquid' } as Material
+const land = { code: 2, name: 'Terra', color: '#8a7', phase: 'solid' } as Material
+const t = (slot: number, kind: Territory['kind'], color: string) =>
+  ({ id: String(slot), slot, name: 'T' + slot, kind, color }) as Territory
 
-describe('seaColor', () => {
-  it('sempre um azul na faixa do mar, nunca vermelho', () => {
-    const random = seeded(7)
-    for (let i = 0; i < 200; i++) {
-      const c = seaColor([], '#5fdbff', random)
-      expect(isSeaBlue(c, '#5fdbff')).toBe(true)
-      const [r, , b] = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16))
-      expect(b).toBeGreaterThan(r)
+describe('cor dos mares', () => {
+  it('todo mar fica com a cor da agua; pais nao muda', () => {
+    const world = {
+      materials: [land, water],
+      territories: [t(1, 'sea', '#87c8ed'), t(2, 'sea', '#4f8fb5'), t(3, 'country', '#ff0000')],
     }
+    const out = withSeaWater(world)
+    expect(out.territories.map((x) => x.color)).toEqual(['#5fdbff', '#5fdbff', '#ff0000'])
+    // Ja na cor da agua: o mesmo objeto (nada para redesenhar).
+    expect(withSeaWater(out)).toBe(out)
   })
 
-  it('agua que nao e azul (lava) nao puxa o mar para o vermelho', () => {
-    expect(seaHue('#ff4010')).toBe(205)
-    const c = seaColor([], '#ff4010', seeded(3))
-    expect(isSeaBlue(c, '#ff4010')).toBe(true)
-  })
-
-  it('o novo se distingue dos vizinhos dados', () => {
-    const random = seeded(11)
-    const neighbors = ['#87c8ed', '#93c5e1']
-    for (let i = 0; i < 50; i++) {
-      const c = seaColor(neighbors, '#5fdbff', random)
-      for (const n of neighbors) expect(tooClose(c, n)).toBe(false)
-    }
-  })
-
-  it('tooClose: iguais e quase iguais se confundem, azuis diferentes nao', () => {
-    expect(tooClose('#87c8ed', '#87c8ed')).toBe(true)
-    expect(tooClose('#87c8ed', '#8ac6ea')).toBe(true)
-    expect(tooClose('#87c8ed', '#4f8fb5')).toBe(false)
+  it('sem agua no corpo, um azul de mar', () => {
+    expect(seaColorOf([land])).toBe(SEA_FALLBACK)
+    expect(seaColorOf([land, water])).toBe('#5fdbff')
   })
 })
 

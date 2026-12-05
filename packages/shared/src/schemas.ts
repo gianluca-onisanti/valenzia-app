@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { BIOME_TYPES, MAX_MAP_HEIGHT, MAX_MAP_WIDTH, POI_TYPE_IDS } from './domain'
+import { BIOME_TYPES, HYDRO_TYPES, MAX_MAP_HEIGHT, MAX_MAP_WIDTH, POI_TYPE_IDS } from './domain'
 
 /**
  * Validacao do que entra pela API. O editor manda o mundo inteiro a cada
@@ -52,6 +52,9 @@ export const territorySchema = z.object({
   populacao: text(200).optional(),
   descricao: text(20000).optional(),
   labelPos: z.tuple([z.number(), z.number()]).optional(),
+  hydro: z.enum(HYDRO_TYPES as [string, ...string[]]).optional(),
+  autoHydro: z.boolean().optional(),
+  autoName: z.boolean().optional(),
 })
 
 export const biomeSchema = z.object({

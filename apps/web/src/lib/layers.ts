@@ -117,6 +117,18 @@ export class Journal {
     return this.idx.length * 4 + this.val.length * 2
   }
 
+  /**
+   * Os valores que este passo tocou: o que havia antes e o que ha agora em
+   * cada pixel registrado. Chame antes de reverter (ou depois, da no mesmo).
+   */
+  touched(layer: Uint16Array, into: Set<number>): Set<number> {
+    for (let k = 0; k < this.n; k++) {
+      into.add(this.val[k])
+      into.add(layer[this.idx[k]])
+    }
+    return into
+  }
+
   /** Desfaz de tras para a frente, para aguentar o mesmo pixel repintado. */
   revert(layer: Uint16Array): void {
     for (let k = this.n - 1; k >= 0; k--) layer[this.idx[k]] = this.val[k]
@@ -167,6 +179,7 @@ export function stampDisc(
   journal?: Journal,
   keep: Keep = null,
 ): Rect | null {
+  if (radius < 1) return stampPixel(target, base, Math.round(cx), Math.round(cy), value, allowed, journal, keep)
   const { width, height, terrain, phaseBit } = base
   const x0 = Math.max(0, Math.floor(cx - radius))
   const x1 = Math.min(width - 1, Math.ceil(cx + radius))
@@ -199,9 +212,36 @@ export function stampDisc(
   return dirty
 }
 
+/** Pincel menor que 1: um pixel so, com as mesmas regras do disco. */
+function stampPixel(
+  target: Uint16Array,
+  base: MapBase,
+  x: number,
+  y: number,
+  value: number,
+  allowed: Stencil,
+  journal?: Journal,
+  keep: Keep = null,
+): Rect | null {
+  const { width, height, terrain, phaseBit } = base
+  if (x < 0 || y < 0 || x >= width || y >= height) return null
+  const i = y * width + x
+  if (target[i] === value) return null
+  if (allowed !== null && (phaseBit[terrain[i]] & allowed) === 0) return null
+  if (keep !== null && target[i] !== 0 && target[i] !== keep) return null
+  journal?.record(i, target[i])
+  target[i] = value
+  return rectOf(x, y, x, y)
+}
+
 /**
  * Liga dois pontos com discos. Sem isso o traco sai pontilhado quando o mouse
  * se move rapido, porque o navegador nao entrega todos os pontos do caminho.
+ *
+ * O pincel fino (raio < 1) traca uma linha de 1 px que anda so na horizontal
+ * e na vertical: numa diagonal ela pega o canto. Assim um rio de 1 px fica
+ * uma agua so (a hidrografia liga agua pelos 4 vizinhos) e a terra dos dois
+ * lados nao se toca pela quina.
  */
 export function stampStroke(
   target: Uint16Array,
@@ -216,6 +256,29 @@ export function stampStroke(
   journal?: Journal,
   keep: Keep = null,
 ): Rect | null {
+  if (radius < 1) {
+    let x = Math.round(fromX)
+    let y = Math.round(fromY)
+    const tx = Math.round(toX)
+    const ty = Math.round(toY)
+    const sx = Math.sign(tx - x)
+    const sy = Math.sign(ty - y)
+    const ax = Math.abs(tx - x)
+    const ay = Math.abs(ty - y)
+    let dirty = stampPixel(target, base, x, y, value, allowed, journal, keep)
+    for (let ix = 0, iy = 0; ix < ax || iy < ay; ) {
+      // Anda no eixo que fica mais perto da reta ideal.
+      if (iy >= ay || (ix < ax && (0.5 + ix) / ax < (0.5 + iy) / ay)) {
+        x += sx
+        ix++
+      } else {
+        y += sy
+        iy++
+      }
+      dirty = unionRect(dirty, stampPixel(target, base, x, y, value, allowed, journal, keep))
+    }
+    return dirty
+  }
   const dist = Math.hypot(toX - fromX, toY - fromY)
   const steps = Math.max(1, Math.ceil(dist / Math.max(1, radius * 0.4)))
   let dirty: Rect | null = null
@@ -559,23 +622,36 @@ export function measureSlots(
   width: number,
   rowArea?: Float64Array,
 ): Map<number, SlotMeasure> {
-  const stats = new Map<number, SlotMeasure>()
-  for (let i = 0; i < layer.length; i++) {
-    const slot = layer[i]
-    if (slot === 0) continue
-    const x = i % width
-    const y = (i - x) / width
-    let s = stats.get(slot)
-    if (!s) {
-      s = { area: 0, km2: 0, bbox: rectOf(x, y, x, y) }
-      stats.set(slot, s)
+  // Contas em arrays por slot (sem Map por pixel): a varredura roda depois de
+  // cada pincelada, entao cada milissegundo conta.
+  const area = new Uint32Array(65536)
+  const km2 = new Float64Array(65536)
+  const x0 = new Int32Array(65536).fill(width)
+  const x1 = new Int32Array(65536).fill(-1)
+  const y0 = new Int32Array(65536)
+  const y1 = new Int32Array(65536)
+  const height = (layer.length / width) | 0
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    const a = rowArea ? rowArea[y] : 0
+    for (let x = 0; x < width; x++) {
+      const slot = layer[row + x]
+      if (slot === 0) continue
+      if (area[slot]++ === 0) y0[slot] = y
+      km2[slot] += a
+      if (x < x0[slot]) x0[slot] = x
+      if (x > x1[slot]) x1[slot] = x
+      y1[slot] = y
     }
-    s.area++
-    if (rowArea) s.km2 += rowArea[y]
-    if (x < s.bbox.x0) s.bbox.x0 = x
-    if (x > s.bbox.x1) s.bbox.x1 = x
-    if (y < s.bbox.y0) s.bbox.y0 = y
-    if (y > s.bbox.y1) s.bbox.y1 = y
+  }
+  const stats = new Map<number, SlotMeasure>()
+  for (let slot = 1; slot < 65536; slot++) {
+    if (area[slot] === 0) continue
+    stats.set(slot, {
+      area: area[slot],
+      km2: km2[slot],
+      bbox: rectOf(x0[slot], y0[slot], x1[slot], y1[slot]),
+    })
   }
   return stats
 }

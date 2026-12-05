@@ -13,6 +13,13 @@ import { Toolbar } from '../components/Toolbar'
 import { ToolDock, BRUSH_MAX, BRUSH_MIN } from '../components/ToolDock'
 import { cutLayer } from '../lib/tools'
 import { labelAnchors } from '../lib/labels'
+import {
+  anchorsCrop,
+  cropSlots,
+  neighborsCrop,
+  type LayerChange,
+  type LayerDirty,
+} from '../lib/incremental'
 import { IsolatedView } from '../components/IsolatedView'
 import { GlobeView, type GlobeLines } from '../components/GlobeView'
 import { borderStroke, drawScene, hasBorder } from '../lib/vectorPaint'
@@ -41,10 +48,22 @@ import {
   unionRect,
   type Palette,
   type PhaseTotals,
+  type SliverReport,
+  type SpeckReport,
   type Stencil,
   type ViewOptions,
 } from '../lib/layers'
-import { seaColor, tooClose, waterColor } from '../lib/seaColor'
+import { seaColorOf, withSeaWater } from '../lib/seaColor'
+import { createScanner } from '../lib/scanWorker'
+import {
+  classifySeas,
+  detailWater,
+  inventName,
+  isAutoSea,
+  planStructure,
+  renameForType,
+  type HydroGuess,
+} from '../lib/hydro'
 import { api, ApiError } from '../lib/api'
 import {
   clearDraft,
@@ -86,6 +105,21 @@ const GLOBE_TEXTURE_PIXELS = 4096 * 2048 * 2
 const THUMB_WIDTH = 512
 /** localStorage: a protecao de vizinhos fica como o usuario deixou. */
 const PROTECT_KEY = 'valenzia:nao-invadir'
+/** localStorage: a hidrografia automatica (experimental) ligada ou nao. */
+/** Slots tocados numa camada e a caixa dos pixels mudados. */
+interface Touched {
+  slots: Set<number>
+  rect: Rect | null
+}
+const emptyTouched = (): Touched => ({ slots: new Set(), rect: null })
+
+const HYDRO_KEY = 'valenzia:hidrografia'
+
+/**
+ * A hidrografia nao roda a cada pincelada (varrer o mapa custa ~0,5 s): so
+ * ao salvar, ou quando o usuario pede (Detectar agora, na aba Mares).
+ */
+type HydroMode = 'detect' | 'save'
 
 export function MapEditorPage() {
   const { bodyId = '' } = useParams()
@@ -141,13 +175,18 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const layers = useRef({ territory: body.territory, biome: body.biome }).current
 
   const [meta, setMeta] = useState<BodyMeta>(body.doc)
-  const [world, setWorld] = useState<World>(() => ({
+  const [rawWorld, setWorld] = useState<World>(() => ({
     name: body.doc.name,
     materials: body.doc.materials,
     territories: body.doc.territories,
     biomes: body.doc.biomes,
     pois: body.doc.pois,
   }))
+  /**
+   * Todo mar tem a cor da agua (ver seaColor.ts), inclusive os gravados com
+   * outra cor: a tela, o globo e o que se salva ja saem assim.
+   */
+  const world = useMemo(() => withSeaWater(rawWorld), [rawWorld])
   const [loading, setLoading] = useState(true)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -209,11 +248,41 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const [historyDepth, setHistoryDepth] = useState(0)
   /** Sobe a cada remedicao: avisa que a pintura mudou de baixo dos pontos. */
   const [layerVersion, setLayerVersion] = useState(0)
+  /** O que mudou na ultima remedicao, para o mapa so retracar isso. */
+  const [layerDirty, setLayerDirty] = useState<LayerDirty | null>(null)
+  const versionRef = useRef(0)
+  /**
+   * Por camada, desde a ultima medicao: os slots tocados (o journal sabe
+   * quais) e a caixa dos pixels mudados; null = nao se sabe, mede tudo.
+   */
+  const dirtyRef = useRef<{ territory: Touched | null; biome: Touched | null }>({
+    territory: null,
+    biome: null,
+  })
+  /** A ultima medicao, base da seguinte. */
+  const statsRef = useRef<{
+    territory: Map<number, SlotStats>
+    biome: Map<number, SlotStats>
+    neighbors: Map<number, Set<number>>
+  }>({ territory: new Map(), biome: new Map(), neighbors: new Map() })
   /** So o terreno: tracar a costa inteira custa caro, nao da para fazer a toa. */
   const [terrainVersion, setTerrainVersion] = useState(0)
 
+  /**
+   * Hidrografia automatica (experimental): a agua isolada vira lago sozinha e
+   * cada mar ganha um tipo (golfo, baia...). Lembrada neste navegador.
+   */
+  const [hydroAuto, setHydroAuto] = useState(() => localStorage.getItem(HYDRO_KEY) !== '0')
+  useEffect(() => {
+    localStorage.setItem(HYDRO_KEY, hydroAuto ? '1' : '0')
+  }, [hydroAuto])
+  /** O que a deteccao acha de cada mar pintado, mesmo dos escolhidos a mao. */
+  const [hydroGuess, setHydroGuess] = useState<Map<number, HydroGuess>>(new Map())
+
   /** Um passo pode mexer em mais de uma camada: carvar mar apaga o pais. */
   const history = useRef<{ journal: Journal; layer: PaintLayer }[][]>([])
+  /** Mares criados sozinhos em cada passo: desfazer o passo os tira do mundo. */
+  const createdBy = useRef(new WeakMap<object, number[]>())
   const statsTimer = useRef<number | null>(null)
   const draftTimer = useRef<number | null>(null)
 
@@ -367,54 +436,155 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   }, [dirty])
 
   /* ------------------------------------------------------------ medicoes */
-  const recomputeStats = useCallback(() => {
-    const build = (layer: Uint16Array) => {
+  const recomputeStats = useCallback((full = false) => {
+    // Quem chama direto (carregar, hidrografia) mexeu sem dizer onde: tudo.
+    const dirty = full ? { territory: null, biome: null } : dirtyRef.current
+    dirtyRef.current = { territory: emptyTouched(), biome: emptyTouched() }
+    const prevAll = statsRef.current
+    /**
+     * So os slots que a pincelada tocou sao medidos (area, caixa, ponto do
+     * nome), no recorte deles; os outros nao mudaram e ficam como estavam.
+     * Sem saber o que mudou (ou mudou demais), mede o mapa inteiro.
+     */
+    const build = (
+      layer: Uint16Array,
+      prev: Map<number, SlotStats>,
+      touched: Touched | null,
+    ): { stats: Map<number, SlotStats>; change: LayerChange | null } => {
+      if (touched && prev.size > 0) {
+        touched.slots.delete(0)
+        const empty = { layer: new Uint16Array(0), x0: 0, y0: 0, width: 0, height: 0 }
+        if (touched.slots.size === 0) return { stats: prev, change: { slots: touched.slots, crop: empty } }
+        // A caixa nova de um slot cabe na antiga somada a area mexida.
+        const boxes = new Map<number, Rect>()
+        for (const slot of touched.slots) {
+          const box = unionRect(prev.get(slot)?.bbox ?? null, touched.rect)
+          if (box) boxes.set(slot, box)
+        }
+        const crop = cropSlots(layer, base.width, base.height, touched.slots, boxes)
+        if (crop) {
+          const out = new Map(prev)
+          for (const slot of touched.slots) out.delete(slot)
+          if (crop.width > 0) {
+            const rows = rowArea.subarray(crop.y0, crop.y0 + crop.height)
+            const raw = measureSlots(crop.layer, crop.width, rows)
+            const anchors = anchorsCrop(crop, layer, base.width)
+            for (const [slot, m] of raw) {
+              const bbox = rectOf(
+                m.bbox.x0 + crop.x0,
+                m.bbox.y0 + crop.y0,
+                m.bbox.x1 + crop.x0,
+                m.bbox.y1 + crop.y0,
+              )
+              const a = anchors.get(slot)
+              out.set(slot, {
+                area: m.area,
+                km2: m.km2,
+                bbox,
+                anchor: a?.anchor ?? [bbox.x0, bbox.y0],
+                span: a?.span ?? 1,
+              })
+            }
+          }
+          return { stats: out, change: { slots: touched.slots, crop } }
+        }
+      }
       const raw = measureSlots(layer, base.width, rowArea)
       const anchors = labelAnchors(layer, base.width, base.height)
       const out = new Map<number, SlotStats>()
-      for (const [slot, s] of raw) {
+      for (const [slot, m] of raw) {
         const a = anchors.get(slot)
         out.set(slot, {
-          area: s.area,
-          km2: s.km2,
-          bbox: s.bbox,
-          anchor: a?.anchor ?? [s.bbox.x0, s.bbox.y0],
+          area: m.area,
+          km2: m.km2,
+          bbox: m.bbox,
+          anchor: a?.anchor ?? [m.bbox.x0, m.bbox.y0],
           span: a?.span ?? 1,
         })
       }
-      return out
+      return { stats: out, change: null }
     }
-    setTerritoryStats(build(layers.territory))
-    setTerritoryNeighbors(slotNeighbors(layers.territory, base.width, base.height))
-    setBiomeStats(build(layers.biome))
-    // O terreno tem codigo 0 de verdade (e um material), entao conta a parte.
-    const mats = new Map<number, { area: number; km2: number }>()
+    const t = build(layers.territory, prevAll.territory, dirty.territory)
+    const b = build(layers.biome, prevAll.biome, dirty.biome)
+    let neighbors = prevAll.neighbors
+    if (!t.change) neighbors = slotNeighbors(layers.territory, base.width, base.height)
+    else if (t.change.slots.size > 0) {
+      neighbors = neighborsCrop(layers.territory, base.width, t.change.crop, t.change.slots, neighbors)
+    }
+    statsRef.current = { territory: t.stats, biome: b.stats, neighbors }
+    if (t.stats !== prevAll.territory) setTerritoryStats(t.stats)
+    if (neighbors !== prevAll.neighbors) setTerritoryNeighbors(neighbors)
+    if (b.stats !== prevAll.biome) setBiomeStats(b.stats)
+    // O terreno tem codigo 0 de verdade (e um material), entao conta a parte;
+    // os totais por fase saem da mesma conta.
+    const count = new Uint32Array(65536)
+    const km = new Float64Array(65536)
     const terrain = base.terrain
     for (let y = 0; y < base.height; y++) {
       const row = y * base.width
       const a = rowArea[y]
       for (let x = 0; x < base.width; x++) {
         const code = terrain[row + x]
-        const s = mats.get(code)
-        if (s) {
-          s.area++
-          s.km2 += a
-        } else mats.set(code, { area: 1, km2: a })
+        count[code]++
+        km[code] += a
       }
     }
+    const mats = new Map<number, { area: number; km2: number }>()
+    const phases: PhaseTotals = {
+      pixels: { solid: 0, liquid: 0, gas: 0 },
+      km2: { solid: 0, liquid: 0, gas: 0 },
+    }
+    for (let code = 0; code < 65536; code++) {
+      if (count[code] === 0) continue
+      mats.set(code, { area: count[code], km2: km[code] })
+      const bit = base.phaseBit[code]
+      const key =
+        bit === PHASE_BIT.solid
+          ? 'solid'
+          : bit === PHASE_BIT.liquid
+            ? 'liquid'
+            : bit === PHASE_BIT.gas
+              ? 'gas'
+              : null
+      if (!key) continue
+      phases.pixels[key] += count[code]
+      phases.km2[key] += km[code]
+    }
     setMaterialStats(mats)
-    setPhaseTotals(measurePhases(base, rowArea))
-    setLayerVersion((v) => v + 1)
+    setPhaseTotals(phases)
+    const version = ++versionRef.current
+    setLayerDirty({ version, territory: t.change, biome: b.change })
+    setLayerVersion(version)
   }, [base, layers, rowArea])
 
-  /** Varrer os 7,7M de pixels e caro: so depois que a mao para. */
-  const scheduleStats = useCallback(() => {
-    if (statsTimer.current) clearTimeout(statsTimer.current)
-    statsTimer.current = window.setTimeout(recomputeStats, 350)
-  }, [recomputeStats])
+  /**
+   * Varrer os 7,7M de pixels e caro: so depois que a mao para. Com as partes
+   * do passo, so os slots que ele tocou tem nome e contorno refeitos; sem
+   * elas, refaz tudo.
+   */
+  const scheduleStats = useCallback(
+    (parts?: { journal: Journal; layer: PaintLayer }[]) => {
+      const dirty = dirtyRef.current
+      if (!parts) {
+        dirty.territory = null
+        dirty.biome = null
+      } else {
+        for (const p of parts) {
+          if (p.layer === 'terrain') continue
+          const t = dirty[p.layer]
+          if (!t) continue
+          p.journal.touched(layerOf(p.layer), t.slots)
+          t.rect = unionRect(t.rect, p.journal.area(base.width, base.height))
+        }
+      }
+      if (statsTimer.current) clearTimeout(statsTimer.current)
+      statsTimer.current = window.setTimeout(() => recomputeStats(), 350)
+    },
+    [recomputeStats, layerOf, base],
+  )
 
   useEffect(() => {
-    if (!loading) recomputeStats()
+    if (!loading) recomputeStats(true)
   }, [loading, recomputeStats])
 
   /**
@@ -566,8 +736,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (!parts.some((p) => p.journal.size > 0)) return
       pushHistory(parts)
       setDirty(true)
-      if (parts.some((p) => p.layer === 'terrain')) setTerrainVersion((v) => v + 1)
-      scheduleStats()
+      const terrain = parts.some((p) => p.layer === 'terrain' && p.journal.size > 0)
+      if (terrain) setTerrainVersion((v) => v + 1)
+      scheduleStats(parts)
       scheduleDraft(world)
     },
     [pushHistory, scheduleStats, scheduleDraft, world],
@@ -577,6 +748,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     const step = history.current.pop()
     if (!step) return
     let area: Rect | null = null
+    scheduleStats(step)
     for (const parte of step) {
       parte.journal.revert(layerOf(parte.layer))
       area = unionRect(area, parte.journal.area(base.width, base.height))
@@ -586,8 +758,15 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     setHistoryDepth(history.current.length)
     setDirty(true)
     if (terreno) setTerrainVersion((v) => v + 1)
-    scheduleStats()
-  }, [layerOf, base, scheduleStats])
+    // Os mares que a hidrografia criou neste passo saem junto com a pintura.
+    const created = createdBy.current.get(step)
+    if (created) {
+      const gone = new Set(created)
+      updateWorld((w) => ({ ...w, territories: w.territories.filter((t) => !gone.has(t.slot)) }))
+      setSelection((sel) => (sel?.kind === 'territory' && gone.has(sel.slot) ? null : sel))
+      setPaletteVersion((v) => v + 1)
+    }
+  }, [layerOf, base, scheduleStats, updateWorld])
 
   /**
    * Arruma o mapa inteiro depois de uma mudanca de fase: um material que
@@ -627,9 +806,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           slot,
           name: NEW_NAME[kind],
           kind,
-          // Mar nasce com um azul sorteado perto da agua; repetir o de outro
-          // mar pode, desde que nao sejam vizinhos (ver o efeito dos mares).
-          color: kind === 'sea' ? seaColor([], waterColor(w.materials)) : colors[sameKind % colors.length],
+          // Mar tem a cor da agua, sempre.
+          color: kind === 'sea' ? seaColorOf(w.materials) : colors[sameKind % colors.length],
+          // Mar novo: o tipo e o nome saem da forma, depois do primeiro traco.
+          ...(kind === 'sea' ? { autoHydro: true, autoName: true } : {}),
         }
         setSelection({ kind: 'territory', slot })
         setActivePaint({ layer: 'territory', slot })
@@ -663,50 +843,149 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   )
 
   /**
-   * Dois mares que fazem fronteira nao ficam com o mesmo azul (nem com azuis
-   * que se confundem lado a lado): o mais novo ganha outro, diferente dos
-   * vizinhos. So editando -- visualizar nunca altera o mapa.
+   * Hidrografia automatica: organiza a agua isolada (lago novo, lago que
+   * cresceu, lagos que se juntaram) e da o tipo de cada mar, renomeando os
+   * de nome automatico. A pintura entra no desfazer: junto do traco que a
+   * causou ou, no catalogo de quem entra em edicao, num passo proprio.
    */
-  useEffect(() => {
-    if (!editing) return
-    const seas = world.territories.filter((t) => t.kind === 'sea').sort((a, b) => a.slot - b.slot)
-    if (seas.length < 2) return
-    const water = waterColor(world.materials)
-    const color = new Map(seas.map((t) => [t.slot, t.color]))
-    const changed = new Map<number, string>()
-    for (const t of seas) {
-      const near = [...(territoryNeighbors.get(t.slot) ?? [])].filter((s) => color.has(s))
-      const own = color.get(t.slot)!
-      // Os mais antigos ficam como estao; quem ja foi trocado tambem conta.
-      if (!near.some((s) => s < t.slot && tooClose(own, color.get(s)!))) continue
-      const next = seaColor(near.map((s) => color.get(s)!), water)
-      color.set(t.slot, next)
-      changed.set(t.slot, next)
-    }
-    if (changed.size === 0) return
-    updateWorld((w) => ({
-      ...w,
-      territories: w.territories.map((t) => (changed.has(t.slot) ? { ...t, color: changed.get(t.slot)! } : t)),
-    }))
-    setPaletteVersion((v) => v + 1)
-  }, [editing, territoryNeighbors, world.territories, world.materials, updateWorld])
-
-  /** Outro azul para o mar, diferente dos mares vizinhos. */
-  const rerollSea = useCallback(
-    (slot: number) => {
-      updateWorld((w) => {
-        const near = territoryNeighbors.get(slot) ?? new Set<number>()
-        const taken = w.territories.filter((t) => t.kind === 'sea' && near.has(t.slot)).map((t) => t.color)
-        const self = w.territories.find((t) => t.slot === slot)
-        // O tom de agora tambem sai da lista: o botao sempre muda alguma coisa.
-        if (self) taken.push(self.color)
-        const color = seaColor(taken, waterColor(w.materials))
-        return { ...w, territories: w.territories.map((t) => (t.slot === slot ? { ...t, color } : t)) }
-      })
-      setPaletteVersion((v) => v + 1)
-    },
-    [updateWorld, territoryNeighbors],
+  /** Rios, lagoas e enseadas, e quem esta em volta: o mapa os esconde de longe. */
+  const detailWaterMap = useMemo(
+    () => detailWater(world.territories, territoryNeighbors),
+    [world.territories, territoryNeighbors],
   )
+
+  const worldRef = useRef(world)
+  worldRef.current = world
+  const runHydro = useCallback(
+    (mode: HydroMode): { territories: Territory[]; created: number } => {
+      const w = worldRef.current
+      const T = layers.territory
+      const W = base.width
+      const jt = new Journal()
+      let x0 = Infinity
+      let y0 = Infinity
+      let x1 = -1
+      let y1 = -1
+      const paint = (pixels: Int32Array, slot: number) => {
+        for (let k = 0; k < pixels.length; k++) {
+          const i = pixels[k]
+          if (T[i] === slot) continue
+          jt.record(i, T[i])
+          T[i] = slot
+          const x = i % W
+          const y = (i - x) / W
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          if (y > y1) y1 = y
+        }
+      }
+      let territories = w.territories
+      const created: Territory[] = []
+      const removed = new Set<number>()
+      const taken = new Set(territories.map((t) => t.name.toLowerCase()))
+      {
+        const plan = planStructure(base, T, territories, meta.radiusKm)
+        let next = territories.reduce((m, t) => Math.max(m, t.slot), 0) + 1
+        const water = seaColorOf(w.materials)
+        for (const c of plan.create) {
+          const slot = next++
+          paint(c.pixels, slot)
+          const name = inventName(c.guess.hydro, taken)
+          taken.add(name.toLowerCase())
+          created.push({
+            id: newId(),
+            slot,
+            name,
+            kind: 'sea',
+            color: water,
+            hydro: c.guess.hydro,
+            autoHydro: true,
+            autoName: true,
+          })
+        }
+        for (const e of plan.extend) paint(e.pixels, e.slot)
+        for (const m of plan.merge) {
+          paint(m.pixels, m.into)
+          for (const s of m.from) removed.add(s)
+        }
+        territories = [...territories.filter((t) => !removed.has(t.slot)), ...created]
+      }
+
+      const guesses = classifySeas(base, T, territories, meta.radiusKm)
+      setHydroGuess(guesses)
+      let changed = created.length > 0 || removed.size > 0
+      territories = territories.flatMap((t): Territory[] => {
+        if (t.kind !== 'sea') return [t]
+        const g = guesses.get(t.slot)
+        if (!g) {
+          // Lago automatico cuja agua sumiu (aterrado): sai junto.
+          if (isAutoSea(t) && t.hydro) {
+            removed.add(t.slot)
+            changed = true
+            return []
+          }
+          return [t]
+        }
+        let next = t
+        if (t.autoHydro !== false && t.hydro !== g.hydro) next = { ...next, hydro: g.hydro }
+        if (t.autoName === true && next.hydro) {
+          let name = next.name
+          // Ainda "Novo mar": ganha o primeiro nome; depois, so troca o prefixo.
+          if (!t.hydro) name = inventName(next.hydro, taken)
+          else if (next.hydro !== t.hydro) name = renameForType(name, next.hydro) ?? name
+          if (name !== next.name) {
+            taken.add(name.toLowerCase())
+            next = { ...next, name }
+          }
+        }
+        if (next !== t) changed = true
+        return [next]
+      })
+
+      if (jt.size > 0) {
+        const part = { journal: jt, layer: 'territory' as PaintLayer }
+        pushHistory([part])
+        const step = history.current[history.current.length - 1]
+        if (step && created.length) {
+          createdBy.current.set(step, [...(createdBy.current.get(step) ?? []), ...created.map((t) => t.slot)])
+        }
+        mapRef.current?.repaint(rectOf(x0, y0, x1, y1), false)
+      }
+      if (!changed) {
+        if (mode === 'detect') setStatus('Hidrografia em dia: nada novo')
+        return { territories: w.territories, created: 0 }
+      }
+      updateWorld((cur) => ({ ...cur, territories }))
+      setPaletteVersion((v) => v + 1)
+      if (removed.size) {
+        setSelection((sel) => (sel?.kind === 'territory' && removed.has(sel.slot) ? null : sel))
+      }
+      if (mode === 'detect') {
+        setStatus(
+          created.length === 0
+            ? 'Hidrografia atualizada'
+            : created.length === 1
+              ? created[0].name + ' criado'
+              : created.length + ' águas catalogadas',
+        )
+      }
+      return { territories, created: created.length }
+    },
+    [base, layers, meta.radiusKm, pushHistory, updateWorld],
+  )
+
+  /** Detectar agora (aba Mares): o mesmo que o Salvar faz, sem salvar. */
+  const detectHydro = useCallback(() => {
+    runHydro('detect')
+    recomputeStats(true)
+  }, [runHydro, recomputeStats])
+
+  // Editando, a ficha ja mostra o que a deteccao acha -- sem mudar nada no mapa.
+  useEffect(() => {
+    if (!editing || !hydroAuto || loading) return
+    setHydroGuess(classifySeas(base, layers.territory, worldRef.current.territories, meta.radiusKm))
+  }, [editing, hydroAuto, loading, base, layers, meta.radiusKm])
 
   const updateTerritory = useCallback(
     (slot: number, patch: Partial<Territory>) => {
@@ -817,9 +1096,19 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   )
 
   /** Conta as manchas pequenas do terreno, sem mexer em nada. */
+  /** As contagens de limpeza rodam num worker, sobre copias das camadas. */
+  const scanner = useMemo(() => createScanner(), [])
+  useEffect(() => () => scanner.dispose(), [scanner])
   const countSpecks = useCallback(
-    (maxSize: number) => terrainSpecks(base.terrain, base.width, base.height, maxSize),
-    [base],
+    (maxSize: number) =>
+      scanner.run<SpeckReport>({
+        kind: 'specks',
+        terrain: base.terrain.slice(),
+        width: base.width,
+        height: base.height,
+        maxSize,
+      }),
+    [base, scanner],
   )
 
   /** Some com as manchas pequenas: cada uma vira o material que a cerca. */
@@ -863,10 +1152,21 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     [territoryStats, biomeStats],
   )
 
-  const countSlivers = useCallback(
-    () => territorySlivers(layers.territory, base, SLIVER_MAX, sliverArgs()),
-    [layers, base, sliverArgs],
-  )
+  const countSlivers = useCallback(() => {
+    const bitOf = sliverArgs()
+    const slotBit = new Uint8Array(65536)
+    for (const t of world.territories) slotBit[t.slot] = bitOf(t.slot)
+    return scanner.run<SliverReport>({
+      kind: 'slivers',
+      terrain: base.terrain.slice(),
+      territory: layers.territory.slice(),
+      phaseBit: base.phaseBit.slice(),
+      slotBit,
+      width: base.width,
+      height: base.height,
+      maxSize: SLIVER_MAX,
+    })
+  }, [layers, base, sliverArgs, world.territories, scanner])
 
   /** Cada fiapo vira o territorio mais perto; um passo so no desfazer. */
   const fillSlivers = useCallback(() => {
@@ -948,6 +1248,11 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     async (overwrite = false) => {
       setBusy(true)
       try {
+        // A hidrografia roda aqui, e nao a cada pincelada: agua nova vira
+        // lago ou rio, e os mares ganham tipo e nome, antes de gravar.
+        const hydro = hydroAuto ? runHydro('save') : null
+        const territories = hydro?.territories ?? world.territories
+        if (hydro) recomputeStats(true)
         const [terrain, territory, biome] = await encodeAll()
         const thumbnail = await makeThumbnail(world.materials)
         // Sobrescrever de proposito: pergunta a revisao atual e manda ela.
@@ -960,7 +1265,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             expectedRevision,
             name: world.name.trim() || 'Sem nome',
             materials: world.materials,
-            territories: world.territories,
+            territories,
             biomes: world.biomes,
             pois: world.pois,
           },
@@ -976,7 +1281,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         setDirty(false)
         setConflict(false)
         await clearDraft(meta.id)
-        setStatus('Salvo')
+        const n = hydro?.created ?? 0
+        setStatus(n ? 'Salvo · ' + (n === 1 ? '1 água catalogada' : n + ' águas catalogadas') : 'Salvo')
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
           setConflict(true)
@@ -988,7 +1294,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         setBusy(false)
       }
     },
-    [encodeAll, meta.id, meta.revision, world, makeThumbnail],
+    [encodeAll, meta.id, meta.revision, world, makeThumbnail, hydroAuto, runHydro, recomputeStats],
   )
 
   const exportAll = useCallback(async () => {
@@ -1069,8 +1375,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.key === 'b') setTool('brush')
       if (event.key === 'v') setTool('select')
       if (event.key === 'm') setTool('move')
-      if (event.key === '[') setBrushSize((s) => Math.max(BRUSH_MIN, Math.round(s / 1.25)))
-      if (event.key === ']') setBrushSize((s) => Math.min(BRUSH_MAX, Math.round(s * 1.25) + 1))
+      // Do 1 desce para o traco fino (0,5); dele sobe de volta para 1.
+      if (event.key === '[') setBrushSize((s) => (s <= 1 ? BRUSH_MIN : Math.max(1, Math.round(s / 1.25))))
+      if (event.key === ']') setBrushSize((s) => (s < 1 ? 1 : Math.min(BRUSH_MAX, Math.round(s * 1.25) + 1)))
       if (event.key === 'e') setErasing((v) => !v)
       if (event.key === 'p') setProtect((v) => !v)
       if (event.key === 'Delete' && selection?.kind === 'poi') deletePoi(selection.id)
@@ -1266,6 +1573,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           palette={palette}
           paletteVersion={paletteVersion}
           layerVersion={layerVersion}
+          layerDirty={layerDirty}
           terrainVersion={terrainVersion}
           view={view}
           // Visualizando: arrastar navega e o clique abre a ficha.
@@ -1279,6 +1587,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           erasing={erasing}
           selection={selection}
           territoryStats={territoryStats}
+          detailWater={detailWaterMap}
           onSelect={selectOnMap}
           onStrokeEnd={onStrokeEnd}
           placingPoi={placingPoi}
@@ -1378,7 +1687,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onCreateTerritory={createTerritory}
           onCreateBiome={createBiome}
           onUpdateTerritory={updateTerritory}
-          onRerollSea={rerollSea}
+          hydroAuto={hydroAuto}
+          onHydroAuto={setHydroAuto}
+          onDetectHydro={detectHydro}
+          hydroGuess={hydroGuess}
           onUpdateBiome={updateBiome}
           onDeleteTerritory={(slot) => deleteEntity('territory', slot)}
           onDeleteBiome={(slot) => deleteEntity('biome', slot)}

@@ -103,6 +103,7 @@ describe('API de corpos', () => {
       territory[i] = terrain[i] === 1 ? 300 : 0 // slot acima de 255
     }
     const territoryId = randomUUID()
+    const seaId = randomUUID()
     const form = new FormData()
     form.append(
       'document',
@@ -112,6 +113,7 @@ describe('API de corpos', () => {
         materials: body.materials,
         territories: [
           { id: territoryId, slot: 300, name: 'Reino', kind: 'country', color: '#aa3344', governo: 'Monarquia' },
+          { id: seaId, slot: 301, name: 'Golfo de Talvora', kind: 'sea', color: '#88ccee', hydro: 'golfo', autoHydro: false, autoName: true },
         ],
         biomes: [],
         pois: [{ id: randomUUID(), name: 'Capital', type: 'capital', x: 200, y: 64 }],
@@ -127,6 +129,12 @@ describe('API de corpos', () => {
     expect(saved.status).toBe(200)
     expect(saved.body.revision).toBe(1)
     expect(saved.body.territories[0]).toMatchObject({ id: territoryId, slot: 300, governo: 'Monarquia' })
+    // Hidrografia: tipo e os dois automaticos vao e voltam.
+    expect(saved.body.territories.find((t) => t.id === seaId)).toMatchObject({
+      hydro: 'golfo',
+      autoHydro: false,
+      autoName: true,
+    })
     expect(saved.body.pois).toHaveLength(1)
 
     const res = await fetch(base + '/api/bodies/' + body.id + '/layers/territory')

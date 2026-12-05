@@ -22,7 +22,8 @@ interface ToolDockProps {
 /** Ferramentas que pintam area: e nelas que a protecao faz diferenca. */
 const PAINTING: Tool[] = ['lasso', 'brush', 'bucket', 'cut']
 
-export const BRUSH_MIN = 1
+/** Raio do pincel; 0,5 e o traco de 1 px (abaixo de 1 vira um pixel so). */
+export const BRUSH_MIN = 0.5
 export const BRUSH_MAX = 160
 
 /**
@@ -167,12 +168,13 @@ export function ToolDock({
           <span className="small muted">{tool === 'cut' ? 'Racha' : 'Pincel'}</span>
           <input
             type="range"
-            min={BRUSH_MIN}
+            // A primeira posicao (0) e o traco fino de 1 px (raio 0,5).
+            min={0}
             max={BRUSH_MAX}
-            value={brushSize}
-            onChange={(e) => onBrushSize(Number(e.target.value))}
+            value={brushSize < 1 ? 0 : brushSize}
+            onChange={(e) => onBrushSize(Math.max(BRUSH_MIN, Number(e.target.value)))}
           />
-          <span className="small">{brushSize}px</span>
+          <span className="small">{brushSize.toLocaleString('pt-BR')}px</span>
         </label>
       )}
 

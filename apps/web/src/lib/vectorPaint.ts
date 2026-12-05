@@ -147,6 +147,13 @@ export interface DrawOptions {
   selection: Selection
   /** Desenha so este territorio, sem fundo nem vizinhos (recorte isolado). */
   only?: number
+  /** Territorios que nao entram de longe (rios, lagoas: ver hiddenWater). */
+  hidden?: ReadonlySet<number> | null
+  /**
+   * De longe, o rio dentro de um pais so e tapado com a cor do pais: sem isso
+   * a costa e a fronteira (largura fixa na tela) desenhariam as duas margens.
+   */
+  cover?: ReadonlyMap<number, string> | null
 }
 
 const BORDER_WIDTH = 1.25
@@ -210,7 +217,9 @@ export function drawScene(
   }
 
   if (showTerritory || only !== undefined) {
+    const hidden = options.hidden
     for (const { entity, shape } of territories) {
+      if (hidden?.has(entity.slot)) continue
       ctx.fillStyle = entity.color
       ctx.fill(shape.path)
     }
@@ -264,6 +273,23 @@ export function drawScene(
     ctx.strokeStyle = 'rgba(15,15,15,' + coastAlpha(scale).toFixed(3) + ')'
     ctx.stroke(scene.solid.path)
     ctx.restore()
+  }
+
+  // Por cima ate da costa: o rio miudo some de longe, margens inclusive.
+  const cover = options.cover
+  if (cover && cover.size && only === undefined) {
+    const shapes = new Map(scene.territories.map((e) => [e.entity.slot, e.shape]))
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.lineWidth = (COAST_WIDTH + 1.4) / scale
+    for (const [slot, color] of cover) {
+      const shape = shapes.get(slot)
+      if (!shape) continue
+      ctx.fillStyle = color
+      ctx.strokeStyle = color
+      ctx.fill(shape.path)
+      ctx.stroke(shape.path)
+    }
   }
 }
 

@@ -157,6 +157,9 @@ export async function getDocument(db: Database, id: string): Promise<BodyDocumen
         populacao: opt(t.populacao),
         descricao: opt(t.descricao),
         labelPos: t.labelX !== null && t.labelY !== null ? [t.labelX, t.labelY] : undefined,
+        hydro: (t.hydro ?? undefined) as Territory['hydro'],
+        autoHydro: t.autoHydro ?? undefined,
+        autoName: t.autoName ?? undefined,
       }),
     ),
     biomes: biomes.map(
@@ -315,6 +318,9 @@ async function replaceContent(
         descricao: t.descricao ?? null,
         labelX: t.labelPos?.[0] ?? null,
         labelY: t.labelPos?.[1] ?? null,
+        hydro: t.hydro ?? null,
+        autoHydro: t.autoHydro ?? null,
+        autoName: t.autoName ?? null,
       })),
     )
   }

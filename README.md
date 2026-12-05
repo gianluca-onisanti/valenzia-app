@@ -450,16 +450,53 @@ anel inclina junto quando você arrasta para cima ou para baixo.
   escondidos, vale a água. Mar também não tem traço de fronteira (a costa
   e os países vizinhos já desenham o contorno); a borda dele só aparece
   selecionado.
-- **Cor dos mares:** mar não tem cor livre (nada de oceano vermelho). Todo
-  mar novo nasce com um azul sorteado perto da cor da água, e na ficha o
-  botão **outro azul** sorteia de novo. A cor pode se repetir entre mares
-  distantes, mas dois mares que fazem fronteira nunca ficam com azuis que se
-  confundem: editando, quando a pintura junta dois mares parecidos, o mais
-  novo ganha outro azul, diferente dos vizinhos.
+- **Cor dos mares:** todo mar tem a cor da água do mapa, sem escolha
+  (nada de oceano vermelho, nem mar manchado de azuis diferentes). O que
+  separa um mar do outro é o nome. Mares gravados com outra cor já aparecem
+  na cor da água e são gravados assim no próximo salvar; mudar a cor do
+  material da água muda todos os mares junto.
 - **Zoom no selecionado:** selecionar um país ou bioma (no mapa ou na
   lista) leva a vista até ele, animado: centralizado e com o zoom do
   tamanho dele (o país ocupa uns 60% da tela). Clicar no mar só desmarca;
   clicar ou rolar o mapa no meio do caminho interrompe a animação.
+
+### Hidrografia automática (experimental)
+
+Com **Detectar hidrografia ao salvar** ligado (aba Mares, editando; fica
+lembrado neste navegador), o editor descobre pela forma o que é cada água.
+A detecção varre o mapa inteiro (~0,5 s), então não roda a cada pincelada:
+roda **ao salvar**, antes de gravar, ou quando se pede (**detectar agora**,
+ao lado do interruptor). Entrar em edição não muda nada.
+
+- **Água isolada vira hidrografia sozinha:** toda água cercada de terra que
+  ainda não tem mar (fora o oceano mundial) é catalogada num passo só
+  (Ctrl+Z desfaz). O lago que cresceu leva a água nova, e lagos automáticos
+  que se juntaram viram um só.
+- **Rios que deságuam no mar também.** Um canal fino e comprido saindo do
+  oceano (até ~7 px de largura, 25 px de curso e 12 vezes mais comprido que
+  largo, com uma boca só) vira **Rio** sozinho, e leva a água nova quando
+  cresce. Reentrâncias da costa e passagens entre ilhas (água dos dois
+  lados) ficam de fora.
+- **Cada mar ganha um tipo:** oceano, mar aberto, mar interior, mar
+  fechado, golfo, baía, enseada, estreito, fiorde, laguna, lago, lagoa ou
+  rio. A conta usa a área (relativa ao tamanho do planeta), as **bocas**
+  (por onde o mar encosta em outra água), a largura média e o alongamento;
+  a ficha mostra o porquê (ex.: "16 mil km² · 1 boca de 232 km").
+- **Nome inventado:** tipo + um nome de fantasia ("Baía de Tairror"). Se o
+  tipo muda (abrir um canal até o mar faz o lago virar laguna), só o
+  prefixo troca. Recortar o oceano com **Novo mar** também dá tipo e nome.
+- **A mão manda:** escolher o tipo na ficha congela o tipo (**redetectar**
+  volta ao automático); editar o nome congela o nome (**nome automático**
+  inventa outro). Os mares que já existiam ganham tipo, mas mantêm o nome.
+
+**De longe, os miúdos somem:** abaixo de 60% de zoom, rios, lagoas e
+enseadas não são desenhados nem nomeados (a água deles continua no chão);
+assim o mapa inteiro não paga um contorno por fiapo. Chegando perto, ou
+selecionando o próprio corpo d'água ou o país em volta, eles aparecem.
+
+Recortar o oceano mundial em oceanos e mares continua com quem desenha;
+delta, estuário, pântano e afins não são formas de água pintada e ficam
+de fora.
 
 ### Pontos
 

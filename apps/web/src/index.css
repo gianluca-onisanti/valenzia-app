@@ -591,6 +591,13 @@ kbd {
   gap: 8px;
 }
 
+/* Os botoes da ponta direita (novo, ver isolado), lado a lado. */
+.detail-actions {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 9px;
+}
+
 /* Quadrado certinho na ponta da linha do voltar. */
 .detail-top .icon-button {
   width: 28px;
@@ -1201,4 +1208,40 @@ code {
 .icon-button.active {
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+/* Hidrografia automatica (experimental): interruptor e tipo do mar. */
+.hydro-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 2px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.hydro-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hydro-row select {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.hydro-why {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.hydro-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }

@@ -40,7 +40,9 @@ import {
   type Stencil,
   type ViewOptions,
 } from '../lib/layers'
-import { traceCoast, traceLayer } from '../lib/trace'
+import { traceLayer } from '../lib/trace'
+import { coastLoops, type CoastReply, type CoastRequest } from '../lib/coastWorker'
+import { traceCrop, type LayerChange, type LayerDirty } from '../lib/incremental'
 import {
   SELECT_DARKEN,
   drawLifted,
@@ -52,6 +54,7 @@ import {
 } from '../lib/vectorPaint'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 import { layoutLabels, type PoiSide } from '../lib/labels'
+import { DETAIL_SCALE, hiddenWater } from '../lib/hydro'
 import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
 import { frameBetween, frameDuration, frameFor, wrappedExtent, type Frame, type FrameTarget } from '../lib/framing'
@@ -128,6 +131,8 @@ interface MapViewProps {
   paletteVersion: number
   /** Sobe quando a pintura assenta: hora de refazer os contornos. */
   layerVersion: number
+  /** O que mudou nessa versao: so isso e retracado (null = tudo). */
+  layerDirty?: LayerDirty | null
   /** So o terreno: tracar a costa inteira e caro demais para cada pincelada. */
   terrainVersion: number
   view: ViewOptions
@@ -160,6 +165,8 @@ interface MapViewProps {
   showLabels: boolean
   /** Linhas de latitude e faixas polares: onde o globo espreme o desenho. */
   showGuides: boolean
+  /** Rios, lagoas e enseadas, com quem esta em volta: de longe somem (ver hiddenWater). */
+  detailWater?: Map<number, Set<number>>
 }
 
 /** Fonte dos nomes de pais e de mar (italico): a mesma na medida e no desenho. */
@@ -194,6 +201,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     palette,
     paletteVersion,
     layerVersion,
+    layerDirty = null,
     terrainVersion,
     view,
     tool,
@@ -500,26 +508,53 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     version: number
   } | null>(null)
 
+  /** Quem traca a costa fora da tela (criado na primeira vez). */
+  const coastWorker = useRef<Worker | null>(null)
+  const coastAsk = useRef(0)
+  useEffect(() => () => coastWorker.current?.terminate(), [])
+
   useEffect(() => {
     let alive = true
-    // A costa e o contorno de tudo que e solido. So muda quando o terreno ou
-    // as fases mudam; e tracada em outro quadro, para a tela nao esperar.
-    const timer = setTimeout(() => {
-      const mask = new Uint8Array(base.terrain.length)
-      const solid = PHASE_BIT.solid
-      let any = false
-      for (let i = 0; i < mask.length; i++) {
-        if (base.phaseBit[base.terrain[i]] === solid) {
-          mask[i] = 1
-          any = true
-        }
-      }
-      const loops = any ? traceCoast(mask, base.width, base.height) : []
+    const id = ++coastAsk.current
+    const apply = (loops: Float32Array[]) => {
       if (!alive) return
       setSolidShape(loops.length ? toShape(loops) : null)
       setSolidReady(true)
       setCoastOf(terrainVersion)
       bumpFrame((n) => n + 1)
+    }
+    // A costa e o contorno de tudo que e solido. So muda quando o terreno ou
+    // as fases mudam; e tracada num worker (o pincel nao espera), sobre uma
+    // copia do terreno. Sem worker, em outro quadro, como antes.
+    const timer = setTimeout(() => {
+      const req = {
+        terrain: base.terrain.slice(),
+        phaseBit: base.phaseBit.slice(),
+        solid: PHASE_BIT.solid,
+        width: base.width,
+        height: base.height,
+      }
+      let worker = coastWorker.current
+      if (!worker && typeof Worker !== 'undefined') {
+        try {
+          worker = new Worker(new URL('../lib/coastWorker.ts', import.meta.url), { type: 'module' })
+          coastWorker.current = worker
+        } catch {
+          worker = null
+        }
+      }
+      if (!worker) {
+        apply(coastLoops(req))
+        return
+      }
+      const onReply = (event: MessageEvent<CoastReply>) => {
+        if (event.data.id !== id) return
+        worker.removeEventListener('message', onReply)
+        // Pediu-se outra costa depois desta: ela e que vale.
+        if (id === coastAsk.current) apply(event.data.loops)
+      }
+      worker.addEventListener('message', onReply)
+      worker.postMessage({ id, ...req } satisfies CoastRequest, [req.terrain.buffer, req.phaseBit.buffer])
     }, 0)
     return () => {
       alive = false
@@ -528,8 +563,25 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   }, [base, terrainVersion, phaseKey])
 
   // Refaz os contornos quando a pintura assenta -- nunca durante a pincelada.
+  // Se a versao anterior ja esta tracada e se sabe o que mudou, so os slots
+  // tocados sao retracados, no recorte deles.
+  const shapesRef = useRef(shapes)
+  shapesRef.current = shapes
   useEffect(() => {
-    const build = (layer: Uint16Array) => {
+    const prev = shapesRef.current
+    const known = layerDirty?.version === layerVersion && prev?.version === layerVersion - 1
+    const build = (layer: Uint16Array, old: Map<number, Shape> | undefined, change: LayerChange | null) => {
+      if (known && old && change) {
+        const out = new Map(old)
+        const loops = change.crop.width > 0 ? traceCrop(change.crop) : new Map()
+        for (const slot of change.slots) {
+          const l = loops.get(slot)
+          const shape = l ? toShape(l) : null
+          if (shape) out.set(slot, shape)
+          else out.delete(slot)
+        }
+        return out
+      }
       const out = new Map<number, Shape>()
       for (const [slot, loops] of traceLayer(layer, base.width, base.height)) {
         const shape = toShape(loops)
@@ -537,9 +589,15 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       }
       return out
     }
-    setShapes({ territory: build(territory), biome: build(biome), version: layerVersion })
+    setShapes({
+      territory: build(territory, prev?.territory, layerDirty?.territory ?? null),
+      biome: build(biome, prev?.biome, layerDirty?.biome ?? null),
+      version: layerVersion,
+    })
     staleRef.current = false
     bumpFrame((n) => n + 1)
+    // layerDirty anda junto com layerVersion; nao precisa disparar sozinho.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layerVersion, territory, biome, base.width, base.height])
 
   const scene: Scene | null = useMemo(() => {
@@ -606,7 +664,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       scene && ground && solidReady && !staleRef.current && !busyRef.current
         ? { ...scene, terrain: ground.canvas }
         : null
-    const drawOptions = { base, materials, view, scale: s, selection }
+    const drawOptions = { base, materials, view, scale: s, selection, hidden: hiddenSlots, cover: coverSlots }
     for (const k of copies) {
       inCopy(k, true, () => {
         if (vectorScene) drawScene(ctx, vectorScene, drawOptions)
@@ -1139,6 +1197,37 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     return out
   }, [visiblePois, viewport, size.w, base.width])
 
+  /**
+   * De longe, rios e lagoas nao sao desenhados nem nomeados: o mapa inteiro
+   * nao paga um contorno por fiapo. O selecionado (ou o pais em volta) aparece.
+   */
+  const far = viewport.scale < DETAIL_SCALE
+  const selectedSlot = selection?.kind === 'territory' ? selection.slot : null
+  const hiddenSlots = useMemo(
+    () => hiddenWater(props.detailWater, far ? 0 : DETAIL_SCALE, selectedSlot),
+    [props.detailWater, far, selectedSlot],
+  )
+  /**
+   * Dos escondidos, rio e lagoa dentro de um pais so: tapados com a cor dele
+   * (ou do chao, na visao de biomas). Rio entre dois paises e fronteira: fica.
+   */
+  const coverSlots = useMemo(() => {
+    if (!hiddenSlots) return null
+    const bySlot = new Map(world.territories.map((t) => [t.slot, t]))
+    const land = materials.find((m) => m.phase === 'solid')?.color ?? '#888888'
+    const out = new Map<number, string>()
+    for (const slot of hiddenSlots) {
+      const t = bySlot.get(slot)
+      if (!t || (t.hydro !== 'rio' && t.hydro !== 'lagoa')) continue
+      const countries = [...(props.detailWater?.get(slot) ?? [])]
+        .map((s) => bySlot.get(s))
+        .filter((n) => n?.kind === 'country')
+      if (countries.length !== 1) continue
+      out.set(slot, view.mode === 'biomas' ? land : countries[0]!.color)
+    }
+    return out
+  }, [hiddenSlots, world.territories, materials, props.detailWater, view.mode])
+
   /** Nomes de paises e de pontos, ja sem se atropelar (ver layoutLabels). */
   const labels = useMemo(() => {
     const ctx = measurer()
@@ -1147,7 +1236,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     const countries = showLabels
       ? world.territories.flatMap((entity) => {
           const stats = territoryStats.get(entity.slot)
-          if (!stats) return []
+          if (!stats || hiddenSlots?.has(entity.slot)) return []
           return [
             {
               slot: entity.slot,
@@ -1187,7 +1276,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           }
         : null,
     )
-  }, [showLabels, world.territories, territoryStats, poiCopies, viewport, size, selection, base.width])
+  }, [showLabels, world.territories, territoryStats, poiCopies, viewport, size, selection, base.width, hiddenSlots])
 
   const cursorStyle =
     placingPoi || areaTool

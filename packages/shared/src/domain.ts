@@ -73,6 +73,68 @@ export interface Territory {
   descricao?: string
   /** Posicao do rotulo em coordenadas da imagem; sem isso, usa o centro. */
   labelPos?: [number, number]
+  /** So mares: que corpo d'agua e este (golfo, lago...). Ver hydro.ts do editor. */
+  hydro?: HydroType
+  /** O tipo segue a deteccao automatica; escolher a mao desliga. */
+  autoHydro?: boolean
+  /** O nome foi inventado pelo editor e acompanha o tipo; editar a mao desliga. */
+  autoName?: boolean
+}
+
+/**
+ * Os tipos de corpo d'agua que o editor sabe reconhecer pela forma. Delta,
+ * estuario, pantano e afins nao sao formas de agua pintada: ficam de fora.
+ */
+export type HydroType =
+  | 'oceano'
+  | 'mar-aberto'
+  | 'mar-interior'
+  | 'mar-fechado'
+  | 'golfo'
+  | 'baia'
+  | 'enseada'
+  | 'estreito'
+  | 'fiorde'
+  | 'laguna'
+  | 'lago'
+  | 'lagoa'
+  | 'rio'
+
+export const HYDRO_TYPES: readonly HydroType[] = [
+  'oceano',
+  'mar-aberto',
+  'mar-interior',
+  'mar-fechado',
+  'golfo',
+  'baia',
+  'enseada',
+  'estreito',
+  'fiorde',
+  'laguna',
+  'lago',
+  'lagoa',
+  'rio',
+]
+
+export type HydroGroup = 'salgadas' | 'paradas' | 'correntes'
+
+export const HYDRO_INFO: Record<
+  HydroType,
+  { label: string; group: HydroGroup; hint: string }
+> = {
+  oceano: { label: 'Oceano', group: 'salgadas', hint: 'A maior extensão de água salgada, entre continentes.' },
+  'mar-aberto': { label: 'Mar aberto', group: 'salgadas', hint: 'Mar ligado direto ao oceano.' },
+  'mar-interior': { label: 'Mar interior', group: 'salgadas', hint: 'Mar que só fala com o oceano por um estreito.' },
+  'mar-fechado': { label: 'Mar fechado', group: 'salgadas', hint: 'Sem ligação com o oceano: um grande lago salgado.' },
+  golfo: { label: 'Golfo', group: 'salgadas', hint: 'Grande reentrância na costa, de boca larga.' },
+  baia: { label: 'Baía', group: 'salgadas', hint: 'Como o golfo, menor e de entrada mais estreita.' },
+  enseada: { label: 'Enseada', group: 'salgadas', hint: 'Baía bem pequena, de curva suave.' },
+  estreito: { label: 'Estreito', group: 'salgadas', hint: 'Faixa estreita que liga dois corpos d\'água.' },
+  fiorde: { label: 'Fiorde', group: 'salgadas', hint: 'Entrada longa e estreita do mar terra adentro.' },
+  laguna: { label: 'Laguna', group: 'salgadas', hint: 'Água rasa quase fechada, com um canal para o mar.' },
+  lago: { label: 'Lago', group: 'paradas', hint: 'Água cercada de terra, sem ligação com o oceano.' },
+  lagoa: { label: 'Lagoa', group: 'paradas', hint: 'Um lago pequeno.' },
+  rio: { label: 'Rio', group: 'correntes', hint: 'Curso d\'água estreito e comprido.' },
 }
 
 export type BiomeType =

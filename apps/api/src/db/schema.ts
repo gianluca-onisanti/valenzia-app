@@ -121,6 +121,10 @@ export const territories = pgTable(
     descricao: text('descricao'),
     labelX: real('label_x'),
     labelY: real('label_y'),
+    /** So mares: o tipo de corpo d'agua (ver HYDRO_TYPES). */
+    hydro: text('hydro'),
+    autoHydro: boolean('auto_hydro'),
+    autoName: boolean('auto_name'),
   },
   (t) => [unique('territories_body_slot').on(t.bodyId, t.slot)],
 )

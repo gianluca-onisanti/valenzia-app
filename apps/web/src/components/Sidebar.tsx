@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   PATTERN_IDS,
   PATTERN_LABELS,
   formatKm2,
+  HYDRO_INFO,
+  HYDRO_TYPES,
   TERRITORY_PHASE,
+  type HydroGroup,
+  type HydroType,
   type Phase,
   type TextureSpec,
 } from '@valenzia/shared'
@@ -25,6 +29,13 @@ import { ColorInput, RangeInput } from './DeferredInput'
 import type { PhaseTotals, SliverReport, SpeckReport } from '../lib/layers'
 import { BIOMES, BIOME_TYPES } from '../lib/biomes'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
+import { inventName, renameForType, type HydroGuess } from '../lib/hydro'
+
+const HYDRO_GROUPS: { group: HydroGroup; label: string }[] = [
+  { group: 'salgadas', label: 'Oceânicas e costeiras' },
+  { group: 'paradas', label: 'Continentais paradas' },
+  { group: 'correntes', label: 'Continentais correntes' },
+]
 
 type Tab = 'paises' | 'mares' | 'zonas' | 'biomas' | 'pontos' | 'terreno'
 
@@ -80,8 +91,13 @@ interface SidebarProps {
   onCreateTerritory: (kind: TerritoryKind) => void
   onCreateBiome: (type: BiomeType) => void
   onUpdateTerritory: (slot: number, patch: Partial<Territory>) => void
-  /** Mar nao tem cor livre: sorteia outro azul, diferente dos vizinhos. */
-  onRerollSea: (slot: number) => void
+  /** Hidrografia automatica (experimental): ligada ou nao. */
+  hydroAuto: boolean
+  onHydroAuto: (on: boolean) => void
+  /** Roda a deteccao agora, sem esperar o Salvar. */
+  onDetectHydro: () => void
+  /** O tipo que a deteccao acha de cada mar pintado. */
+  hydroGuess: Map<number, HydroGuess>
   onUpdateBiome: (slot: number, patch: Partial<BiomeArea>) => void
   onDeleteTerritory: (slot: number) => void
   onDeleteBiome: (slot: number) => void
@@ -92,10 +108,11 @@ interface SidebarProps {
   onUpdateMaterial: (code: number, patch: Partial<Material>) => void
   onDeleteMaterial: (code: number, replacement: number) => void
   /** Manchas do terreno com ate `maxSize` pixels: contar e limpar. */
-  onCountSpecks: (maxSize: number) => SpeckReport
+  /** Conta fora da tela; null = ja ha um pedido mais novo. */
+  onCountSpecks: (maxSize: number) => Promise<SpeckReport | null>
   onCleanSpecks: (maxSize: number) => SpeckReport
   /** Chao sem dono colado num territorio: contar e preencher com o vizinho. */
-  onCountSlivers: () => SliverReport
+  onCountSlivers: () => Promise<SliverReport | null>
   onFillSlivers: () => SliverReport
   placingPoi: PoiType | null
   onPlacingPoi: (type: PoiType | null) => void
@@ -128,8 +145,25 @@ export function Sidebar(props: SidebarProps) {
     return world.pois.find((p) => p.id === selection.id) ?? null
   })()
 
+  // A aba mora aqui, e nao na lista: a lista some enquanto a ficha esta
+  // aberta, e voltar nao pode cair sempre em Paises.
+  const [tab, setTab] = useState<Tab | null>(null)
+  const selectedTab = selected ? tabOf(selected) : null
+  useEffect(() => {
+    // Voltar da ficha leva a aba dela (a que o botao de voltar anuncia).
+    if (selectedTab) setTab(selectedTab)
+  }, [selectedTab])
+
   if (selected) return <DetailPanel {...props} selected={selected} />
-  return <ListPanel {...props} />
+  return <ListPanel {...props} tab={tab} onTab={setTab} />
+}
+
+/** A aba onde a entidade aparece na lista. */
+function tabOf(entity: Territory | BiomeArea | Poi): Tab {
+  if ('kind' in entity)
+    return entity.kind === 'sea' ? 'mares' : entity.kind === 'zone' ? 'zonas' : 'paises'
+  if ('type' in entity && entity.type in BIOMES) return 'biomas'
+  return 'pontos'
 }
 
 /* --------------------------------------------------------------- a lista */
@@ -192,11 +226,11 @@ function ListSearch(props: {
   )
 }
 
-function ListPanel(props: SidebarProps) {
+function ListPanel(props: SidebarProps & { tab: Tab | null; onTab: (tab: Tab) => void }) {
   const { world, activePaint } = props
   const tabs = tabsFor(world)
-  const [chosen, setTab] = useState<Tab>(tabs[0])
-  const tab = tabs.includes(chosen) ? chosen : tabs[0]
+  const setTab = props.onTab
+  const tab = props.tab && tabs.includes(props.tab) ? props.tab : tabs[0]
   const [query, setQuery] = useState('')
   const [sort, setSortState] = useState<SortOrder>(readSort)
   const setSort = (order: SortOrder) => {
@@ -235,6 +269,30 @@ function ListPanel(props: SidebarProps) {
           <p className="muted small hint">{props.editing ? KIND_HINT[kind] : 'Nenhum ainda.'}</p>
         )}
         {props.editing && kind === 'country' && <SliverFiller {...props} />}
+        {props.editing && kind === 'sea' && (
+          <div className="hydro-toggle-row">
+            <label
+              className="hydro-toggle"
+              title="Ao salvar: agua isolada vira lago, canal fino vira rio, e cada mar ganha um tipo (golfo, baia...) e um nome pela forma"
+            >
+              <input
+                type="checkbox"
+                checked={props.hydroAuto}
+                onChange={(e) => props.onHydroAuto(e.target.checked)}
+              />
+              Detectar hidrografia ao salvar <span className="muted">(experimental)</span>
+            </label>
+            {props.hydroAuto && (
+              <button
+                className="chip"
+                title="Roda a deteccao agora, sem salvar"
+                onClick={props.onDetectHydro}
+              >
+                detectar agora
+              </button>
+            )}
+          </div>
+        )}
         {all.length >= SEARCH_FROM && (
           <>
             <ListSearch
@@ -280,6 +338,9 @@ function ListPanel(props: SidebarProps) {
                   <span className="dot" style={{ background: entity.color }} />
                   <span className="row-name">{entity.name}</span>
                   {isPainting && <span className="badge badge--paint">ativo</span>}
+                  {entity.kind === 'sea' && entity.hydro && (
+                    <span className="badge">{HYDRO_INFO[entity.hydro].label}</span>
+                  )}
                   <span className="muted small">
                     {stats ? percent(stats.km2, whole) : '--'}
                   </span>
@@ -510,15 +571,25 @@ function TerrainTab(props: SidebarProps) {
  * Fiapos de terra sem dono colados num pais: a franja que o laco nao pegou.
  * So aparece quando ha algum; um clique entrega cada pixel ao pais mais perto.
  */
+/** Recontagem depois que a pintura assenta: espera a mao parar de vez. */
+const RECOUNT_DELAY = 1200
+
 function SliverFiller(props: SidebarProps) {
   const [report, setReport] = useState<SliverReport | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const { onCountSlivers, territoryStats } = props
 
-  // Reconta quando a pintura assenta (as estatisticas sao refeitas).
+  // Reconta quando a pintura assenta (as estatisticas sao refeitas) -- com
+  // folga, para nao varrer o mapa entre uma pincelada e a proxima.
   useEffect(() => {
-    const id = window.setTimeout(() => setReport(onCountSlivers()), 150)
-    return () => window.clearTimeout(id)
+    let alive = true
+    const id = window.setTimeout(() => {
+      void onCountSlivers().then((r) => alive && r && setReport(r))
+    }, RECOUNT_DELAY)
+    return () => {
+      alive = false
+      window.clearTimeout(id)
+    }
   }, [onCountSlivers, territoryStats])
 
   if (done) return <p className="muted small hint">{done}</p>
@@ -563,10 +634,22 @@ function SpeckCleaner(props: SidebarProps) {
   const maxSize = SPECK_SIZES[index]
   const { onCountSpecks, materialStats } = props
 
-  // Recontar depois que o slider para, e quando o terreno muda.
+  // Recontar depois que o slider para (logo), e quando o terreno muda (com
+  // folga, para nao varrer o mapa entre uma pincelada e a proxima).
+  const lastSize = useRef<number | null>(null)
   useEffect(() => {
-    const id = window.setTimeout(() => setReport(onCountSpecks(maxSize)), 150)
-    return () => window.clearTimeout(id)
+    // Abrir a aba (ainda sem tamanho anterior) tambem conta logo.
+    const slider = lastSize.current !== maxSize
+    lastSize.current = maxSize
+    let alive = true
+    const id = window.setTimeout(
+      () => void onCountSpecks(maxSize).then((r) => alive && r && setReport(r)),
+      slider ? 150 : RECOUNT_DELAY,
+    )
+    return () => {
+      alive = false
+      window.clearTimeout(id)
+    }
   }, [maxSize, onCountSpecks, materialStats])
 
   return (
@@ -604,7 +687,7 @@ function SpeckCleaner(props: SidebarProps) {
         onClick={() => {
           const r = props.onCleanSpecks(maxSize)
           setDone(r.count + (r.count === 1 ? ' mancha limpa.' : ' manchas limpas.'))
-          setReport(onCountSpecks(maxSize))
+          void onCountSpecks(maxSize).then((next) => next && setReport(next))
         }}
       >
         Limpar
@@ -791,6 +874,37 @@ function DetailHead({
   )
 }
 
+/** O "+" da ficha: cria outro do mesmo tipo sem voltar para a lista. */
+function NewButton({
+  label,
+  active,
+  onClick,
+}: {
+  label: string
+  active?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      className={'icon-button' + (active ? ' active' : '')}
+      aria-label={label}
+      title={label}
+      aria-pressed={active}
+      onClick={onClick}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M12 5v14M5 12h14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    </button>
+  )
+}
+
 function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => void }) {
   const { t } = props
   const stats = props.territoryStats.get(t.slot)
@@ -803,45 +917,46 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
         onBack={props.onBack}
         backLabel={label.many}
         action={
-          <button
-            className="icon-button"
-            disabled={!stats}
-            aria-label={'Ver ' + t.name + ' isoladamente'}
-            title={
-              stats ? 'Ver isoladamente, sem vizinhos nem mar' : 'Pinte o territorio primeiro'
-            }
-            onClick={() => props.onIsolate(t.slot)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinejoin="round"
-              />
-              <circle cx="12" cy="12" r="3.1" fill="currentColor" />
-            </svg>
-          </button>
+          <div className="detail-actions">
+            {props.editing && (
+              <NewButton label={label.new} onClick={() => props.onCreateTerritory(t.kind)} />
+            )}
+            <button
+              className="icon-button"
+              disabled={!stats}
+              aria-label={'Ver ' + t.name + ' isoladamente'}
+              title={
+                stats ? 'Ver isoladamente, sem vizinhos nem mar' : 'Pinte o territorio primeiro'
+              }
+              onClick={() => props.onIsolate(t.slot)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinejoin="round"
+                />
+                <circle cx="12" cy="12" r="3.1" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
         }
       >
         <Title
           editing={props.editing}
           value={t.name}
-          onChange={(name) => props.onUpdateTerritory(t.slot, { name })}
+          onChange={(name) =>
+            props.onUpdateTerritory(t.slot, t.kind === 'sea' ? { name, autoName: false } : { name })
+          }
         />
         <div className="swatch-row">
           {props.editing && t.kind === 'sea' ? (
-            // Mar nao escolhe cor livre (nada de oceano vermelho): so outro azul.
+            // Mar nao escolhe cor: e sempre a da agua.
             <>
               <span className="swatch" style={{ background: t.color }} />
-              <button
-                className="chip"
-                title="Sorteia outro azul perto da agua, diferente dos mares vizinhos"
-                onClick={() => props.onRerollSea(t.slot)}
-              >
-                outro azul
-              </button>
+              <span className="muted small">cor da água</span>
             </>
           ) : props.editing ? (
             <ColorInput
@@ -851,13 +966,16 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
           ) : (
             <span className="swatch" style={{ background: t.color }} />
           )}
-          <span className="muted small">{label.one}</span>
+          <span className="muted small">
+            {t.kind === 'sea' && t.hydro ? HYDRO_INFO[t.hydro].label : label.one}
+          </span>
           {props.editing && (
             <button className="chip" onClick={() => props.onPaintWith('territory', t.slot)}>
               pintar com este
             </button>
           )}
         </div>
+        {props.editing && t.kind === 'sea' && <HydroEditor {...props} sea={t} />}
         {stats && (
           <p className="muted small">
             {formatKm2(stats.km2)} · {percent(stats.km2, whole)} do{' '}
@@ -916,7 +1034,18 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
 
   return (
     <aside className="panel">
-      <DetailHead onBack={props.onBack} backLabel="Biomas">
+      <DetailHead
+        onBack={props.onBack}
+        backLabel="Biomas"
+        action={
+          props.editing && (
+            <NewButton
+              label={'Novo bioma: ' + BIOMES[b.type].label.toLowerCase()}
+              onClick={() => props.onCreateBiome(b.type)}
+            />
+          )
+        }
+      >
         <Title
           editing={props.editing}
           value={b.name}
@@ -983,7 +1112,19 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
 
   return (
     <aside className="panel">
-      <DetailHead onBack={props.onBack} backLabel="Pontos">
+      <DetailHead
+        onBack={props.onBack}
+        backLabel="Pontos"
+        action={
+          props.editing && (
+            <NewButton
+              label={'Novo ponto: ' + POI_TYPES[poi.type].label.toLowerCase() + ' (clique no mapa)'}
+              active={props.placingPoi === poi.type}
+              onClick={() => props.onPlacingPoi(props.placingPoi === poi.type ? null : poi.type)}
+            />
+          )
+        }
+      >
         <Title
           editing={props.editing}
           value={poi.name}
@@ -1160,6 +1301,87 @@ function Field({
       ) : (
         <input value={value ?? ''} onChange={(e) => onChange(e.target.value)} />
       )}
+    </div>
+  )
+}
+
+/**
+ * O tipo do mar (golfo, lago...) e o nome automatico. A deteccao propoe; o
+ * usuario escolhe por cima, e pode voltar ao automatico.
+ */
+function HydroEditor(props: SidebarProps & { sea: Territory }) {
+  const t = props.sea
+  const guess = props.hydroGuess.get(t.slot)
+  const auto = t.autoHydro !== false
+  const taken = () => new Set(props.world.territories.map((x) => x.name.toLowerCase()))
+  const withName = (hydro: HydroType): Partial<Territory> =>
+    t.autoName ? { name: renameForType(t.name, hydro) ?? t.name } : {}
+  return (
+    <div className="hydro-row">
+      <select
+        value={t.hydro ?? ''}
+        aria-label="Tipo de corpo d'agua"
+        title={t.hydro ? HYDRO_INFO[t.hydro].hint : undefined}
+        onChange={(e) => {
+          const hydro = e.target.value as HydroType
+          props.onUpdateTerritory(t.slot, {
+            hydro,
+            autoHydro: false,
+            ...withName(hydro),
+          })
+        }}
+      >
+        {!t.hydro && <option value="">Tipo: a detectar</option>}
+        {HYDRO_GROUPS.map(({ group, label }) => (
+          <optgroup key={group} label={label}>
+            {HYDRO_TYPES.filter((h) => HYDRO_INFO[h].group === group).map((h) => (
+              <option key={h} value={h}>
+                {HYDRO_INFO[h].label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      {auto ? (
+        <span
+          className="badge"
+          title={guess ? guess.reasons.join(' · ') : 'Pinte o mar para detectar'}
+        >
+          automático
+        </span>
+      ) : (
+        <button
+          className="chip"
+          title={
+            guess
+              ? 'A detecção acha: ' + HYDRO_INFO[guess.hydro].label
+              : 'Volta a seguir a forma pintada'
+          }
+          onClick={() =>
+            props.onUpdateTerritory(t.slot, {
+              autoHydro: true,
+              ...(guess ? { hydro: guess.hydro, ...withName(guess.hydro) } : {}),
+            })
+          }
+        >
+          redetectar
+        </button>
+      )}
+      {t.autoName !== true && t.hydro && (
+        <button
+          className="chip"
+          title="Inventa um nome para este tipo e volta a acompanhar o tipo"
+          onClick={() =>
+            props.onUpdateTerritory(t.slot, {
+              autoName: true,
+              name: inventName(t.hydro!, taken()),
+            })
+          }
+        >
+          nome automático
+        </button>
+      )}
+      {auto && guess && <p className="muted small hydro-why">{guess.reasons.join(' · ')}</p>}
     </div>
   )
 }
