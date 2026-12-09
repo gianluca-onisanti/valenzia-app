@@ -9,6 +9,10 @@ export interface LoadedBody {
   base: MapBase
   territory: Uint16Array
   biome: Uint16Array
+  /** As marcas do modo Relevo (0 = automatico em todo lugar, se nunca usado). */
+  relief: Uint16Array
+  /** A altitude gerada (ver ELEVATION_OFFSET); null se nunca foi gerada. */
+  elevation: Uint16Array | null
 }
 
 export type BodyState =
@@ -17,7 +21,7 @@ export type BodyState =
   | { status: 'ready'; body: LoadedBody }
 
 /**
- * Carrega um corpo inteiro do servidor: a ficha e as tres camadas, ja
+ * Carrega um corpo inteiro do servidor: a ficha e as camadas, ja
  * decodificadas em arrays. Um corpo recem-criado so tem terreno; territorio
  * e bioma nascem vazios.
  */
@@ -42,10 +46,12 @@ export function useBody(bodyId: string, reloadKey = 0): BodyState {
       const doc = await api.getBody(bodyId)
       if (cancelled) return
       setState({ status: 'loading', step: 'Lendo as camadas...' })
-      const [terrain, territory, biome] = await Promise.all([
+      const [terrain, territory, biome, relief, elevation] = await Promise.all([
         layer('terrain', doc.width, doc.height),
         layer('territory', doc.width, doc.height),
         layer('biome', doc.width, doc.height),
+        layer('relief', doc.width, doc.height),
+        layer('elevation', doc.width, doc.height),
       ])
       if (cancelled) return
       const base = createMapBase(doc.width, doc.height)
@@ -58,6 +64,8 @@ export function useBody(bodyId: string, reloadKey = 0): BodyState {
           base,
           territory: territory ?? new Uint16Array(doc.width * doc.height),
           biome: biome ?? new Uint16Array(doc.width * doc.height),
+          relief: relief ?? new Uint16Array(doc.width * doc.height),
+          elevation,
         },
       })
     }

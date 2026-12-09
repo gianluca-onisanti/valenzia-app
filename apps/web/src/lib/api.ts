@@ -56,6 +56,8 @@ export const api = {
 
   async getLayer(id: string, kind: LayerKind): Promise<Blob> {
     const res = await fetch('/api/bodies/' + id + '/layers/' + kind, { cache: 'no-store' })
+    // 204: camada opcional que ainda nao existe -- para quem chama, e um 404.
+    if (res.status === 204) throw new ApiError(404, 'Camada ' + kind + ' ainda nao existe')
     if (!res.ok) throw new ApiError(res.status, 'Nao consegui baixar a camada ' + kind)
     return res.blob()
   },
@@ -112,7 +114,15 @@ export const api = {
   saveDocument(
     id: string,
     document: SaveDocumentInput,
-    files: { terrain: Blob; territory: Blob; biome: Blob; thumbnail?: Blob | null },
+    files: {
+      terrain: Blob
+      territory: Blob
+      biome: Blob
+      /** As do relevo so vao se existirem (o modo Relevo ja foi usado). */
+      relief?: Blob | null
+      elevation?: Blob | null
+      thumbnail?: Blob | null
+    },
   ) {
     const form = new FormData()
     // O JSON vai primeiro: o servidor le os campos na ordem em que chegam.
@@ -120,6 +130,8 @@ export const api = {
     form.append('terrain', files.terrain, 'terrain.png')
     form.append('territory', files.territory, 'territory.png')
     form.append('biome', files.biome, 'biome.png')
+    if (files.relief) form.append('relief', files.relief, 'relief.png')
+    if (files.elevation) form.append('elevation', files.elevation, 'elevation.png')
     if (files.thumbnail) form.append('thumbnail', files.thumbnail, 'thumbnail.png')
     return request<BodyDocument>('/bodies/' + id + '/document', { method: 'PUT', body: form })
   },

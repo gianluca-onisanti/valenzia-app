@@ -163,7 +163,8 @@ kbd {
 }
 
 /* Visualizar x editar: o interruptor do modo, igual no mapa e no globo. */
-.edit-toggle {
+.edit-toggle,
+.relief-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -177,12 +178,14 @@ kbd {
   cursor: pointer;
 }
 
-.edit-toggle svg {
+.edit-toggle svg,
+.relief-toggle svg {
   width: 16px;
   height: 16px;
 }
 
-.edit-toggle:hover {
+.edit-toggle:hover,
+.relief-toggle:hover {
   background: var(--chrome-3);
 }
 
@@ -190,6 +193,13 @@ kbd {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+}
+
+/* O modo Relevo tem cor propria: e um modo dentro da edicao. */
+.relief-toggle.active {
+  background: #c98b4a;
+  border-color: #c98b4a;
+  color: #1d140a;
 }
 
 /* Ficha em leitura: o nome como titulo e o texto corrido. */
@@ -1244,4 +1254,311 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+/* --------------------------------------------------------- modo Relevo */
+
+.relief-panel .chips {
+  margin-bottom: 14px;
+}
+
+.relief-chip .dot {
+  width: 10px;
+  height: 10px;
+}
+
+.relief-actions {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+  margin-bottom: 6px;
+}
+
+.panel .relief-actions button.primary {
+  flex: 1;
+  width: auto;
+  margin-bottom: 0;
+}
+
+.relief-actions .chip {
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.relief-panel button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.relief-stale {
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  line-height: 1.4;
+}
+
+.relief-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.relief-slider span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.relief-slider strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.relief-slider input[type='range'] {
+  width: 100%;
+  accent-color: #c98b4a;
+}
+
+.relief-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 16px;
+  font-size: 12px;
+}
+
+.relief-views {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.relief-views button {
+  flex: 1 1 auto;
+}
+
+.relief-views button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.biome-group + .biome-group {
+  margin-top: 2px;
+}
+
+.biome-group-title {
+  margin: 0 0 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.biome-auto-note {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.poi-climate {
+  margin: 0;
+  line-height: 1.45;
+}
+
+/* ------------------------------------------- biomas e aguas de cada pais */
+
+.row-side {
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.biome-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.biome-filter select {
+  flex: 1;
+  min-width: 0;
+}
+
+.mix-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  margin: 2px 0 6px;
+}
+
+.mix-bar span {
+  flex-basis: 0;
+  min-width: 2px;
+}
+
+.mix-bar .mix-bar-rest {
+  background: var(--chrome-2);
+}
+
+.mix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+
+.mix-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mix-legend .dot {
+  width: 8px;
+  height: 8px;
+}
+
+/* Os tipos de bioma recolhidos num "+ Novo bioma": com centenas de areas,
+   a lista (e o filtro por pais) e o que importa ao abrir a aba. */
+.biome-new > summary {
+  list-style: none;
+  cursor: pointer;
+  text-align: center;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--accent-ink);
+  font-weight: 600;
+  padding: 6px 10px;
+  margin-bottom: 4px;
+}
+
+.biome-new > summary::-webkit-details-marker {
+  display: none;
+}
+
+.biome-new > summary:hover {
+  background: #f2c67a;
+}
+
+.biome-new[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* A esfera da placa de video, entre o fundo e a frente (ver GlobeView). */
+.globe-gl {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.globe-gl canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* O esquema das distancias reais, por cima do globo. */
+.system-chart {
+  position: absolute;
+  inset: 16px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  background: #0a1016;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: default;
+}
+
+.system-chart header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.system-chart header .icon-button {
+  margin-left: auto;
+}
+
+.system-chart svg {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.system-chart text {
+  fill: var(--text);
+  font-size: 14px;
+}
+
+.system-chart .chart-note {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+.chart-orbit {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 1;
+}
+
+.chart-roche {
+  fill: rgba(240, 120, 90, 0.08);
+  stroke: rgba(240, 140, 100, 0.6);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.chart-planet {
+  fill: #4f8fc0;
+}
+
+.chart-moon {
+  fill: #c9c2b4;
+}
+
+.chart-body {
+  cursor: pointer;
+}
+
+.chart-hit {
+  fill: transparent;
+}
+
+.system-chart .chips {
+  margin: 0;
+  align-items: center;
+}
+
+.chart-body:hover text:not(.chart-note),
+.chart-body.is-focus text:not(.chart-note) {
+  fill: var(--accent, #e8b964);
+  font-weight: 600;
+}
+
+.chart-body.is-focus circle {
+  stroke: var(--accent, #e8b964);
+  stroke-width: 2;
+}
+
+.chart-bar {
+  stroke: var(--muted);
+  stroke-width: 1.5;
 }

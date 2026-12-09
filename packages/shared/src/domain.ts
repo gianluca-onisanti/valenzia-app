@@ -5,6 +5,7 @@
  * raster (terreno, territorio e bioma), cada uma guardando um numero por
  * pixel, e as fichas que dao nome a esses numeros.
  */
+import type { ReliefSettings } from './relief'
 
 /* ------------------------------------------------------------- terreno */
 
@@ -137,28 +138,86 @@ export const HYDRO_INFO: Record<
   rio: { label: 'Rio', group: 'correntes', hint: 'Curso d\'água estreito e comprido.' },
 }
 
+/**
+ * Os biomas, na ordem em que aparecem (por grupo, ver BIOMES). Os dez
+ * primeiros ids sao os de sempre; 'montanha' e 'colina' sao relevo, nao
+ * vegetacao -- ficam para quem ja os usa, mas a sugestao nao os escolhe.
+ */
 export type BiomeType =
-  | 'floresta'
+  // tropical
   | 'selva'
-  | 'deserto'
-  | 'pantano'
+  | 'floresta-estacional'
+  | 'mata-seca'
+  | 'savana'
+  | 'cerrado'
+  // temperado
+  | 'floresta'
+  | 'floresta-pluvial'
+  | 'mediterraneo'
+  | 'pradaria'
+  | 'estepe'
+  // frio
+  | 'taiga'
+  | 'coniferas'
+  | 'tundra'
+  | 'geleira'
+  // montanha
+  | 'floresta-nebular'
+  | 'campo-altitude'
+  | 'paramo'
+  | 'tundra-alpina'
+  | 'nival'
   | 'montanha'
   | 'colina'
-  | 'tundra'
-  | 'savana'
-  | 'geleira'
+  // umido
+  | 'pantano'
+  | 'varzea'
+  | 'mangue'
+  | 'restinga'
+  | 'mata-ciliar'
+  | 'turfeira'
+  // arido
+  | 'deserto'
+  | 'dunas'
+  | 'deserto-frio'
+  | 'salar'
+  | 'oasis'
+  // especial
   | 'vulcanico'
 
 export const BIOME_TYPES: readonly BiomeType[] = [
-  'floresta',
   'selva',
-  'deserto',
-  'pantano',
+  'floresta-estacional',
+  'mata-seca',
+  'savana',
+  'cerrado',
+  'floresta',
+  'floresta-pluvial',
+  'mediterraneo',
+  'pradaria',
+  'estepe',
+  'taiga',
+  'coniferas',
+  'tundra',
+  'geleira',
+  'floresta-nebular',
+  'campo-altitude',
+  'paramo',
+  'tundra-alpina',
+  'nival',
   'montanha',
   'colina',
-  'tundra',
-  'savana',
-  'geleira',
+  'pantano',
+  'varzea',
+  'mangue',
+  'restinga',
+  'mata-ciliar',
+  'turfeira',
+  'deserto',
+  'dunas',
+  'deserto-frio',
+  'salar',
+  'oasis',
   'vulcanico',
 ]
 
@@ -169,6 +228,8 @@ export interface BiomeArea {
   name: string
   type: BiomeType
   descricao?: string
+  /** Criada pela sugestao do relevo; reaplicar troca so as automaticas. */
+  auto?: boolean
 }
 
 export type PoiType =
@@ -208,10 +269,17 @@ export interface Poi {
 
 export type BodyOrigin = 'image' | 'blank'
 
-/** As tres camadas raster de um corpo. */
-export type LayerKind = 'terrain' | 'territory' | 'biome'
+/**
+ * As camadas raster de um corpo: as tres de sempre, que todo corpo tem, e as
+ * do relevo (as marcas e a altitude gerada), que so existem depois de usadas.
+ */
+export type LayerKind = 'terrain' | 'territory' | 'biome' | 'relief' | 'elevation'
 
-export const LAYER_KINDS: readonly LayerKind[] = ['terrain', 'territory', 'biome']
+export const LAYER_KINDS = ['terrain', 'territory', 'biome'] as const
+
+export const OPTIONAL_LAYER_KINDS = ['relief', 'elevation'] as const
+
+export const ALL_LAYER_KINDS: readonly LayerKind[] = [...LAYER_KINDS, ...OPTIONAL_LAYER_KINDS]
 
 /**
  * Planeta ou lua nao e um campo: e quem tem `parentId` que e lua. Vincular
@@ -260,6 +328,14 @@ export interface BodyMeta {
    */
   retrograde: boolean
   /**
+   * Quanto dura uma volta do corpo em torno do proprio eixo (o dia sideral),
+   * em horas. null: num planeta, 24 h; numa lua, travada pela mare -- o dia
+   * dela e a volta em torno do planeta, sempre com a mesma face para ele.
+   */
+  rotationHours: number | null
+  /** So luas: a distancia do centro do planeta, em km. null: o globo escolhe. */
+  orbitKm: number | null
+  /**
    * Em que projecao o desenho original foi feito. O mapa guardado e sempre
    * equirretangular; 'mercator' marca um desenho ja convertido (ver
    * projection.ts), para ninguem converter duas vezes.
@@ -278,6 +354,8 @@ export interface WorldContent {
   territories: Territory[]
   biomes: BiomeArea[]
   pois: Poi[]
+  /** Os botoes do gerador de relevo; null enquanto nunca foi usado. */
+  relief?: ReliefSettings | null
 }
 
 export interface BodyDocument extends BodyMeta {
@@ -285,6 +363,7 @@ export interface BodyDocument extends BodyMeta {
   territories: Territory[]
   biomes: BiomeArea[]
   pois: Poi[]
+  relief: ReliefSettings | null
 }
 
 export interface BodySummary extends BodyMeta {

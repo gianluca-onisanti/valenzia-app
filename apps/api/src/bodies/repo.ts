@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, count, eq, sql } from 'drizzle-orm'
 import {
   slug,
+  compareMoons,
   type BiomeArea,
   type BodyDocument,
   type BodyMeta,
@@ -18,6 +19,8 @@ import {
   mercatorRowMap,
   mercatorY,
   remapRows,
+  toElevationValue,
+  type ReliefSettings,
   type RingSpec,
   type Poi,
   type SaveDocumentInput,
@@ -48,6 +51,8 @@ function toMeta(row: BodyRow): BodyMeta {
     rings: row.rings ?? null,
     axialTilt: row.axialTilt,
     retrograde: row.retrograde,
+    rotationHours: row.rotationHours ?? null,
+    orbitKm: row.orbitKm ?? null,
     sourceProjection: row.sourceProjection,
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
@@ -79,6 +84,8 @@ export async function listTree(db: Database): Promise<BodyTreeNode[]> {
       rings: bodies.rings,
       axialTilt: bodies.axialTilt,
       retrograde: bodies.retrograde,
+      rotationHours: bodies.rotationHours,
+      orbitKm: bodies.orbitKm,
       sourceProjection: bodies.sourceProjection,
       revision: bodies.revision,
       createdAt: bodies.createdAt,
@@ -100,7 +107,7 @@ export async function listTree(db: Database): Promise<BodyTreeNode[]> {
   const pCount = new Map(poiCounts.map((r) => [r.bodyId, r.n]))
 
   const summaries: BodySummary[] = rows.map((row) => ({
-    ...toMeta({ ...row, thumbnail: null }),
+    ...toMeta({ ...row, thumbnail: null, relief: null }),
     territoryCount: tCount.get(row.id) ?? 0,
     poiCount: pCount.get(row.id) ?? 0,
     hasThumbnail: row.hasThumbnail,
@@ -118,6 +125,8 @@ export async function listTree(db: Database): Promise<BodyTreeNode[]> {
     if (parent) parent.moons.push(body)
     else planets.push({ ...body, moons: [] })
   }
+  // Cada planeta lista as luas da mais perto para a mais longe.
+  for (const planet of planets) planet.moons.sort(compareMoons)
   return planets
 }
 
@@ -169,8 +178,10 @@ export async function getDocument(db: Database, id: string): Promise<BodyDocumen
         name: b.name,
         type: b.type as BiomeArea['type'],
         descricao: opt(b.descricao),
+        auto: b.auto ?? undefined,
       }),
     ),
+    relief: row.relief ?? null,
     pois: points.map(
       (p): Poi => ({
         id: p.id,
@@ -182,6 +193,15 @@ export async function getDocument(db: Database, id: string): Promise<BodyDocumen
       }),
     ),
   }
+}
+
+/** A camada, ou null se ela nao existe (as opcionais: relevo, altitude). */
+export async function findLayer(db: Database, id: string, kind: LayerKind): Promise<Buffer | null> {
+  const [row] = await db
+    .select({ png: layers.png })
+    .from(layers)
+    .where(and(eq(layers.bodyId, id), eq(layers.kind, kind)))
+  return row?.png ?? null
 }
 
 export async function getLayer(db: Database, id: string, kind: LayerKind): Promise<Buffer> {
@@ -244,11 +264,17 @@ export interface NewBody {
   rings?: RingSpec | null
   axialTilt?: number
   retrograde?: boolean
+  rotationHours?: number | null
+  orbitKm?: number | null
   sourceProjection?: SourceProjection
   materials: Material[]
   terrainPng: Buffer
   territoryPng?: Buffer
   biomePng?: Buffer
+  /** As camadas do relevo, se o corpo ja as tiver (a copia de uma reprojecao). */
+  reliefPng?: Buffer
+  elevationPng?: Buffer
+  relief?: ReliefSettings | null
   territories?: Territory[]
   biomes?: BiomeArea[]
   pois?: Poi[]
@@ -334,6 +360,7 @@ async function replaceContent(
         name: b.name,
         type: b.type,
         descricao: b.descricao ?? null,
+        auto: b.auto ?? null,
       })),
     )
   }
@@ -394,7 +421,10 @@ export async function createBody(db: Database, input: NewBody): Promise<BodyDocu
         rings: input.rings ?? null,
         axialTilt: input.axialTilt ?? 0,
         retrograde: input.retrograde ?? false,
+        rotationHours: input.rotationHours ?? null,
+        orbitKm: input.orbitKm ?? null,
         sourceProjection: input.sourceProjection ?? 'equirect',
+        relief: input.relief ?? null,
         thumbnail,
       })
       .returning({ id: bodies.id })
@@ -407,6 +437,8 @@ export async function createBody(db: Database, input: NewBody): Promise<BodyDocu
     await upsertLayer(tx, row.id, 'terrain', input.terrainPng)
     await upsertLayer(tx, row.id, 'territory', territoryPng)
     await upsertLayer(tx, row.id, 'biome', biomePng)
+    if (input.reliefPng) await upsertLayer(tx, row.id, 'relief', input.reliefPng)
+    if (input.elevationPng) await upsertLayer(tx, row.id, 'elevation', input.elevationPng)
     return row.id
   })
   return getDocument(db, id)
@@ -431,6 +463,8 @@ export async function patchBody(
     if (patch.rings !== undefined) set.rings = patch.rings
     if (patch.axialTilt !== undefined) set.axialTilt = patch.axialTilt
     if (patch.retrograde !== undefined) set.retrograde = patch.retrograde
+    if (patch.rotationHours !== undefined) set.rotationHours = patch.rotationHours
+    if (patch.orbitKm !== undefined) set.orbitKm = patch.orbitKm
     await tx.update(bodies).set(set).where(eq(bodies.id, id))
   })
   return getDocument(db, id)
@@ -445,6 +479,9 @@ export interface SaveFiles {
   terrain: Buffer
   territory: Buffer
   biome: Buffer
+  /** Opcionais: so vem de quem ja usou o modo Relevo. */
+  relief?: Buffer
+  elevation?: Buffer
   thumbnail?: Buffer
 }
 
@@ -464,6 +501,8 @@ export async function saveDocument(
   await checkLayerSize(files.terrain, body.width, body.height, 'de terreno')
   await checkLayerSize(files.territory, body.width, body.height, 'de territorio')
   await checkLayerSize(files.biome, body.width, body.height, 'de bioma')
+  if (files.relief) await checkLayerSize(files.relief, body.width, body.height, 'de relevo')
+  if (files.elevation) await checkLayerSize(files.elevation, body.width, body.height, 'de altitude')
   if (files.thumbnail) await pngInfo(files.thumbnail)
 
   await db.transaction(async (tx) => {
@@ -474,6 +513,8 @@ export async function saveDocument(
         slug: slug(input.name),
         revision: sql`${bodies.revision} + 1`,
         updatedAt: new Date(),
+        // Sem o campo (editor antigo), os botoes do relevo ficam como estavam.
+        ...(input.relief !== undefined ? { relief: input.relief } : {}),
         ...(files.thumbnail ? { thumbnail: files.thumbnail } : {}),
       })
       .where(and(eq(bodies.id, id), eq(bodies.revision, input.expectedRevision)))
@@ -488,8 +529,19 @@ export async function saveDocument(
     await upsertLayer(tx, id, 'terrain', files.terrain)
     await upsertLayer(tx, id, 'territory', files.territory)
     await upsertLayer(tx, id, 'biome', files.biome)
+    if (files.relief) await upsertLayer(tx, id, 'relief', files.relief)
+    if (files.elevation) await upsertLayer(tx, id, 'elevation', files.elevation)
   })
   return getDocument(db, id)
+}
+
+/** Uma camada opcional (relevo, altitude) ja decodificada, ou null se o corpo nao a tem. */
+async function optionalLayer(db: Database, id: string, kind: LayerKind): Promise<Uint16Array | null> {
+  const [row] = await db
+    .select({ png: layers.png })
+    .from(layers)
+    .where(and(eq(layers.bodyId, id), eq(layers.kind, kind)))
+  return row ? (await decodeLayerPng(row.png)).layer : null
 }
 
 /* ------------------------------------------------------------ reprojecao */
@@ -552,6 +604,18 @@ export async function reprojectBody(
   const terrain = remapRows(terrainSrc, W, rowMap, [capCode])
   const territory = remapRows(territorySrc, W, rowMap, [0])
   const biome = remapRows(biomeSrc, W, rowMap, [0])
+  // O relevo desce junto; a calota nova fica sem marca e ao nivel do mar
+  // (gerar de novo preenche).
+  const [reliefSrc, elevationSrc] = await Promise.all([
+    optionalLayer(db, id, 'relief'),
+    optionalLayer(db, id, 'elevation'),
+  ])
+  const reliefPng = reliefSrc
+    ? await encodeLayerPng(remapRows(reliefSrc, W, rowMap, [0]), W, dstH)
+    : undefined
+  const elevationPng = elevationSrc
+    ? await encodeLayerPng(remapRows(elevationSrc, W, rowMap, [toElevationValue(0)]), W, dstH)
+    : undefined
   const moveY = (y: number) => Math.min(dstH - 0.5, Math.max(0.5, mercatorY(y, W, srcH, dstH)))
 
   const pointsOut = doc.pois.map((p) => ({ ...p, y: moveY(p.y) }))
@@ -577,11 +641,16 @@ export async function reprojectBody(
       rings: doc.rings,
       axialTilt: doc.axialTilt,
       retrograde: doc.retrograde,
+      rotationHours: doc.rotationHours,
+      orbitKm: doc.orbitKm,
       sourceProjection: 'mercator',
       materials: materialsOut,
       terrainPng,
       territoryPng,
       biomePng,
+      reliefPng,
+      elevationPng,
+      relief: doc.relief,
       territories: territoriesOut.map((t) => ({ ...t, id: randomUUID() })),
       biomes: doc.biomes.map((b) => ({ ...b, id: randomUUID() })),
       pois: pointsOut.map((p) => ({ ...p, id: randomUUID() })),
@@ -616,6 +685,8 @@ export async function reprojectBody(
     await upsertLayer(tx, id, 'terrain', terrainPng)
     await upsertLayer(tx, id, 'territory', territoryPng)
     await upsertLayer(tx, id, 'biome', biomePng)
+    if (reliefPng) await upsertLayer(tx, id, 'relief', reliefPng)
+    if (elevationPng) await upsertLayer(tx, id, 'elevation', elevationPng)
   })
   return getDocument(db, id)
 }

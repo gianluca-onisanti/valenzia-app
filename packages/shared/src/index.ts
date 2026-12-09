@@ -5,6 +5,8 @@ export * from './area'
 export * from './texture'
 export * from './projection'
 export * from './biomes'
+export * from './relief'
+export * from './orbits'
 export type {
   CreateBlankInput,
   CreateFromImageInput,

@@ -38,6 +38,7 @@ export function normalizeWorld(raw: Partial<World>, fallbackMaterials: Material[
     territories: fix(raw.territories) as Territory[],
     biomes: fix(raw.biomes) as BiomeArea[],
     pois: fix(raw.pois) as Poi[],
+    relief: raw.relief ?? null,
   }
 }
 
@@ -203,6 +204,9 @@ export interface Draft {
   terrain: Blob
   territory: Blob
   biome: Blob
+  /** O relevo, se o modo Relevo ja foi usado neste mapa. */
+  relief?: Blob | null
+  elevation?: Blob | null
   /** A revisao do servidor sobre a qual o rascunho foi feito. */
   baseRevision: number
   savedAt: number

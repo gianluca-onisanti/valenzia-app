@@ -50,6 +50,20 @@
       "when": 1796420110666,
       "tag": "0006_hydro",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796442775526,
+      "tag": "0007_relief",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796765138141,
+      "tag": "0008_orbit",
+      "breakpoints": true
     }
   ]
 }

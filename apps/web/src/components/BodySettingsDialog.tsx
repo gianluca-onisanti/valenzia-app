@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { formatKm2, type BodyMeta, type BodyTreeNode, type RingSpec } from '@valenzia/shared'
+import { formatKm, formatKm2, type BodyMeta, type BodyTreeNode, type RingSpec } from '@valenzia/shared'
 import { drawRingHalf, ringStops } from '../lib/rings'
 import { api } from '../lib/api'
 import type { PhaseTotals } from '../lib/layers'
 import { BodyFields, type BodyFieldValues } from './BodyFields'
+import { OrbitFields } from './OrbitFields'
 import { PHASE_LABEL } from './Sidebar'
 
 /**
@@ -36,6 +37,8 @@ export function BodySettingsDialog({
   const [rings, setRings] = useState<RingSpec | null>(body.rings)
   const [axialTilt, setAxialTilt] = useState(body.axialTilt ?? 0)
   const [retrograde, setRetrograde] = useState(body.retrograde ?? false)
+  const [rotationHours, setRotationHours] = useState<number | null>(body.rotationHours ?? null)
+  const [orbitKm, setOrbitKm] = useState<number | null>(body.orbitKm ?? null)
   const [tree, setTree] = useState<BodyTreeNode[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -57,6 +60,8 @@ export function BodySettingsDialog({
 
   const self = tree.find((p) => p.id === body.id)
   const moons = self?.moons ?? []
+  const isMoon = value.parentId !== null
+  const planet = isMoon ? (tree.find((p) => p.id === value.parentId) ?? null) : null
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -71,6 +76,9 @@ export function BodySettingsDialog({
         rings,
         axialTilt,
         retrograde,
+        rotationHours,
+        // So lua tem distancia: virar planeta apaga a dela.
+        orbitKm: isMoon ? orbitKm : null,
       })
       onSaved(saved)
       onClose()
@@ -138,6 +146,18 @@ export function BodySettingsDialog({
           onRetrograde={setRetrograde}
           rings={rings}
           onRings={setRings}
+          diameterKm={value.radiusKm * 2}
+        />
+
+        <OrbitFields
+          moonName={value.name.trim() || body.name}
+          moonRadiusKm={value.radiusKm}
+          planet={planet}
+          isMoon={isMoon}
+          rotationHours={rotationHours}
+          onRotation={setRotationHours}
+          orbitKm={orbitKm}
+          onOrbit={setOrbitKm}
         />
 
         {phases.length > 0 && (
@@ -229,6 +249,7 @@ function GlobeLook({
   onRetrograde,
   rings: value,
   onRings: onChange,
+  diameterKm,
 }: {
   tilt: number
   onTilt: (deg: number) => void
@@ -236,7 +257,13 @@ function GlobeLook({
   onRetrograde: (next: boolean) => void
   rings: RingSpec | null
   onRings: (next: RingSpec | null) => void
+  /** Diametro do corpo, para dar o tamanho dos aneis em km. */
+  diameterKm: number
 }) {
+  // O anel e guardado em multiplos do raio; a razao entre diametros e a mesma.
+  const ringSize = (k: number) =>
+    k.toFixed(2).replace('.', ',') + 'x o diâmetro do corpo' +
+    (diameterKm > 0 ? ' (' + formatKm(k * diameterKm) + ')' : '')
   const set = (patch: Partial<RingSpec>) => value && onChange({ ...value, ...patch })
 
   return (
@@ -295,7 +322,7 @@ function GlobeLook({
           {value && (
             <>
             <label className="form-field">
-              <span>Comeca em {value.inner.toFixed(2).replace('.', ',')}x o raio</span>
+              <span>Diâmetro de dentro: {ringSize(value.inner)}</span>
               <input
                 type="range"
                 min={1.05}
@@ -309,7 +336,7 @@ function GlobeLook({
               />
             </label>
             <label className="form-field">
-              <span>Termina em {value.outer.toFixed(2).replace('.', ',')}x o raio</span>
+              <span>Diâmetro de fora: {ringSize(value.outer)}</span>
               <input
                 type="range"
                 min={1.15}

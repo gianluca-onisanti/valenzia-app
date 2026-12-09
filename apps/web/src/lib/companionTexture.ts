@@ -1,8 +1,9 @@
-import type { BodySummary } from '@valenzia/shared'
+import { PHASE_BIT, type BodySummary } from '@valenzia/shared'
 import { api } from './api'
 import { BIOMES } from './biomes'
 import { decodeLayer, readDraft, type Draft } from './store'
 import type { Texture } from './globe'
+import { isWet, moistureGrid } from './globeGL'
 import {
   createMapBase,
   hexToRgb,
@@ -28,10 +29,19 @@ import {
 /** Largura maxima da textura de um vizinho: ele nunca passa de ~420px na tela. */
 const COMPANION_WIDTH = 1024
 
-const cache = new Map<string, Promise<Texture>>()
+/**
+ * A pele de um vizinho e, se ele tiver agua, a umidade para as nuvens dele
+ * (ver moistureGrid): o ceu do planeta mostra as nuvens das luas, e o da lua
+ * as do planeta.
+ */
+export interface CompanionTexture extends Texture {
+  moisture: Uint8Array | null
+}
+
+const cache = new Map<string, Promise<CompanionTexture>>()
 
 /** A textura do vizinho, montada uma vez por revisao (e por rascunho). */
-export async function companionTexture(body: BodySummary): Promise<Texture> {
+export async function companionTexture(body: BodySummary): Promise<CompanionTexture> {
   const draft = await readDraft(body.id)
   const key = body.id + ':' + body.revision + ':' + (draft?.savedAt ?? 0)
   let pending = cache.get(key)
@@ -44,7 +54,7 @@ export async function companionTexture(body: BodySummary): Promise<Texture> {
   return pending
 }
 
-async function build(body: BodySummary, draft: Draft | null): Promise<Texture> {
+async function build(body: BodySummary, draft: Draft | null): Promise<CompanionTexture> {
   const doc = await api.getBody(body.id)
   const { width, height } = doc
   const [terrainBlob, biomeBlob] = draft
@@ -61,6 +71,10 @@ async function build(body: BodySummary, draft: Draft | null): Promise<Texture> {
   const base = createMapBase(width, height)
   base.terrain.set(terrain)
   syncPhases(base, materials)
+  const liquid = new Uint8Array(65536)
+  for (let code = 0; code < 65536; code++) if (base.phaseBit[code] === PHASE_BIT.liquid) liquid[code] = 1
+  const grid = moistureGrid(base.terrain, width, height, liquid)
+  const moisture = isWet(grid) ? grid : null
 
   // Tinta de bioma sem ficha (orfa) nao pinta nada.
   const known = new Set(areas.map((b) => b.slot))
@@ -99,15 +113,16 @@ async function build(body: BodySummary, draft: Draft | null): Promise<Texture> {
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(full, 0, 0, w, h)
-  return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h }
+  return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h, moisture }
 }
 
 /** Plano B: a miniatura do atlas (ou um cinza), se as camadas falharem. */
-function fromThumbnail(body: BodySummary): Promise<Texture> {
-  const flat = (): Texture => ({
+function fromThumbnail(body: BodySummary): Promise<CompanionTexture> {
+  const flat = (): CompanionTexture => ({
     data: new Uint8ClampedArray([140, 140, 136, 255, 140, 140, 136, 255]),
     width: 2,
     height: 1,
+    moisture: null,
   })
   if (!body.hasThumbnail) return Promise.resolve(flat())
   return new Promise((resolve) => {
@@ -120,7 +135,7 @@ function fromThumbnail(body: BodySummary): Promise<Texture> {
       if (!ctx) return resolve(flat())
       ctx.drawImage(img, 0, 0)
       const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
-      resolve({ data: image.data, width: canvas.width, height: canvas.height })
+      resolve({ data: image.data, width: canvas.width, height: canvas.height, moisture: null })
     }
     img.onerror = () => resolve(flat())
     img.src = api.thumbnailUrl(body.id, body.revision)

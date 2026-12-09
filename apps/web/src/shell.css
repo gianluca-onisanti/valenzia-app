@@ -824,3 +824,51 @@ a.chip {
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+
+/* ------------------------------------------------- rotacao e orbita */
+
+.orbit-fields {
+  gap: 12px;
+}
+
+.orbit-fields .form-field > span.small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.orbit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.orbit-row input[type='number'] {
+  width: 130px;
+}
+
+.orbit-fields input[type='range'] {
+  width: 100%;
+}
+
+.orbit-report {
+  margin: 0;
+  padding: 10px 12px 10px 28px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.orbit-warn {
+  color: #f0b45c;
+}
+
+p.orbit-warn {
+  margin: 0;
+  font-size: 13px;
+}

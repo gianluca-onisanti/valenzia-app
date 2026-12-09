@@ -31,8 +31,8 @@ interface IsolatedViewProps {
 const MAX_ZOOM = 12
 
 const MODES: { id: ViewMode; label: string }[] = [
-  { id: 'politica', label: 'Politica' },
   { id: 'biomas', label: 'Biomas' },
+  { id: 'politica', label: 'Politica' },
   { id: 'mista', label: 'Mista' },
 ]
 

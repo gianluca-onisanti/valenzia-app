@@ -16,7 +16,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
-import type { RingSpec, TextureSpec } from '@valenzia/shared'
+import type { ReliefSettings, RingSpec, TextureSpec } from '@valenzia/shared'
 
 /** PNG e outros binarios. O driver postgres-js ja devolve Buffer. */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -26,7 +26,7 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 export const bodyOrigin = pgEnum('body_origin', ['image', 'blank'])
 export const sourceProjection = pgEnum('source_projection', ['equirect', 'mercator'])
 export const phase = pgEnum('material_phase', ['solid', 'liquid', 'gas'])
-export const layerKind = pgEnum('layer_kind', ['terrain', 'territory', 'biome'])
+export const layerKind = pgEnum('layer_kind', ['terrain', 'territory', 'biome', 'relief', 'elevation'])
 export const territoryKind = pgEnum('territory_kind', ['country', 'sea', 'zone'])
 
 const timestamps = {
@@ -60,8 +60,14 @@ export const bodies = pgTable(
     axialTilt: doublePrecision('axial_tilt').notNull().default(0),
     /** Gira no sentido contrario ao normal. */
     retrograde: boolean('retrograde').notNull().default(false),
+    /** Dia sideral, em horas; nulo = padrao (24 h; numa lua, travada pela mare). */
+    rotationHours: doublePrecision('rotation_hours'),
+    /** So luas: distancia do centro do planeta, em km; nulo = o globo escolhe. */
+    orbitKm: doublePrecision('orbit_km'),
     /** Em que projecao o desenho foi feito (o mapa guardado e equirretangular). */
     sourceProjection: sourceProjection('source_projection').notNull().default('equirect'),
+    /** Os botoes do gerador de relevo; nulo = nunca usado. */
+    relief: jsonb('relief').$type<ReliefSettings | null>(),
     thumbnail: bytea('thumbnail'),
     revision: integer('revision').notNull().default(0),
     ...timestamps,
@@ -141,6 +147,8 @@ export const biomeAreas = pgTable(
     name: text('name').notNull(),
     type: text('type').notNull(),
     descricao: text('descricao'),
+    /** Criada pela sugestao do relevo. */
+    auto: boolean('auto'),
   },
   (t) => [unique('biome_areas_body_slot').on(t.bodyId, t.slot)],
 )

@@ -4,7 +4,9 @@
  * Os arquivos antigos sairam do repositorio; para recupera-los do historico:
  *
  *   mkdir ../legado && git archive 9cf12b1 public | tar -x -C ../legado
- *   npm run import:legacy -- ../legado/public --radius 9557
+ *   npm run import:legacy -- ../legado/public --diameter 19114
+ *
+ * (O tamanho se da pelo diametro em km; o antigo --radius ainda vale.)
  *
  * O terreno vem, nesta ordem, de data/land.png (a costa editada), de
  * mask.png + data/geo.json (saidas do antigo `prepare:map`, que nunca foram
@@ -123,7 +125,8 @@ async function readBase(dir: string): Promise<Base> {
 async function main() {
   const positional = process.argv.slice(2).find((a, i, all) => !a.startsWith('--') && !all[i - 1]?.startsWith('--'))
   const dir = path.resolve(positional ?? path.join(ROOT, 'public'))
-  const radiusKm = Number(arg('--radius') ?? Math.round(EARTH_RADIUS_KM * 1.5))
+  const diameter = arg('--diameter')
+  const radiusKm = diameter != null ? Number(diameter) / 2 : Number(arg('--radius') ?? Math.round(EARTH_RADIUS_KM * 1.5))
   const force = process.argv.includes('--force')
 
   console.log('> Lendo ' + dir)
@@ -189,7 +192,7 @@ async function main() {
       '> Criado "' + body.name + '" (' + body.id + '): ' +
         body.territories.length + ' territorios, ' +
         body.biomes.length + ' biomas, ' +
-        body.pois.length + ' pontos, raio ' + radiusKm + ' km',
+        body.pois.length + ' pontos, diametro ' + radiusKm * 2 + ' km',
     )
   } finally {
     await sql.end()

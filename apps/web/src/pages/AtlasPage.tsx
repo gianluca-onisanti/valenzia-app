@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { earthRatio, formatKm, type BodySummary, type BodyTreeNode } from '@valenzia/shared'
+import { earthRatio, formatKm, formatKmExact, type BodySummary, type BodyTreeNode } from '@valenzia/shared'
 import { api } from '../lib/api'
 import { readDraftThumb } from '../lib/store'
 
@@ -119,8 +119,11 @@ function BodyCard({ body, small }: { body: BodySummary; small?: boolean }) {
           <span className="badge">{body.parentId ? 'Lua' : 'Planeta'}</span>
         </div>
         <span className="muted small">
-          raio {formatKm(body.radiusKm)} · {ratio.toFixed(2).replace('.', ',')}x a Terra
+          diametro {formatKmExact(body.radiusKm * 2)} · {ratio.toFixed(2).replace('.', ',')}x a Terra
         </span>
+        {body.parentId && body.orbitKm != null && (
+          <span className="muted small">a {formatKm(body.orbitKm)} do planeta</span>
+        )}
         {!small && (
           <span className="muted small">
             {body.territoryCount} territorio(s) · {body.poiCount} ponto(s)

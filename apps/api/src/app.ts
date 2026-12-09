@@ -19,7 +19,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await app.register(multipart, {
     limits: {
       fileSize: opts.maxUploadBytes,
-      files: 5,
+      // Terreno, territorio, bioma, relevo, altitude e miniatura.
+      files: 8,
       fields: 20,
       // O JSON do mundo vai num campo de texto; com muitos pontos, passa de 1 MB.
       fieldSize: 16 * 1024 * 1024,

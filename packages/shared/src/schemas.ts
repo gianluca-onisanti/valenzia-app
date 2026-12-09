@@ -7,10 +7,11 @@ import { BIOME_TYPES, HYDRO_TYPES, MAX_MAP_HEIGHT, MAX_MAP_WIDTH, POI_TYPE_IDS }
  */
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Cor no formato #rrggbb')
+/** O corpo e guardado pelo raio; quem edita ve e digita o diametro. */
 const radius = z
-  .number({ error: 'Informe o raio em km' })
-  .positive('O raio tem de ser maior que zero')
-  .max(1_000_000, 'Raio grande demais: o maximo e 1.000.000 km')
+  .number({ error: 'Informe o diametro em km' })
+  .positive('O diametro tem de ser maior que zero')
+  .max(1_000_000, 'Corpo grande demais: o diametro maximo e 2.000.000 km')
 const bodyName = z.string().trim().min(1, 'De um nome ao corpo').max(120, 'Nome longo demais')
 /** Slot e codigo cabem em 16 bits: e o que a camada guarda por pixel. */
 const slot = z.number().int().min(1).max(65535)
@@ -26,7 +27,7 @@ export const textureSchema = z.object({
 export const ringSchema = z
   .object({
     inner: z.number().min(1.02, 'O anel tem de comecar fora do planeta').max(8),
-    outer: z.number().min(1.05).max(10, 'Anel largo demais (maximo 10x o raio)'),
+    outer: z.number().min(1.05).max(10, 'Anel largo demais (maximo 10x o diametro do corpo)'),
     color: hexColor,
     color2: hexColor.optional(),
     opacity: z.number().min(0).max(1),
@@ -63,6 +64,18 @@ export const biomeSchema = z.object({
   name: text(120).min(1),
   type: z.enum(BIOME_TYPES as [string, ...string[]]),
   descricao: text(20000).optional(),
+  auto: z.boolean().optional(),
+})
+
+/** Os botoes do gerador de relevo (ver relief.ts). */
+export const reliefSettingsSchema = z.object({
+  seed: z.number().int().min(0).max(2 ** 31),
+  peak: z.number().min(1000).max(12000),
+  roughness: z.number().min(0).max(1),
+  continent: z.number().min(0.25).max(3),
+  erosion: z.boolean(),
+  temperature: z.number().min(-60).max(60),
+  rain: z.number().min(0.1).max(4),
 })
 
 export const poiSchema = z.object({
@@ -106,6 +119,7 @@ export const saveDocumentSchema = z.object({
     .max(4000)
     .superRefine(uniqueBy((b) => b.slot, 'Slot de bioma')),
   pois: z.array(poiSchema).max(20000),
+  relief: reliefSettingsSchema.nullish(),
 })
 
 export type SaveDocumentInput = z.infer<typeof saveDocumentSchema>
@@ -133,6 +147,20 @@ export const patchBodySchema = z.object({
   rings: ringSchema.nullable().optional(),
   axialTilt: z.number().min(0, 'Inclinacao de 0 a 180 graus').max(180, 'Inclinacao de 0 a 180 graus').optional(),
   retrograde: z.boolean().optional(),
+  /** Dia sideral em horas; null volta ao padrao (24 h, ou travada numa lua). */
+  rotationHours: z
+    .number()
+    .min(0.5, 'O dia vai de 0,5 h a 100.000 h')
+    .max(100000, 'O dia vai de 0,5 h a 100.000 h')
+    .nullable()
+    .optional(),
+  /** Distancia da lua ao planeta, em km; null deixa o globo escolher. */
+  orbitKm: z
+    .number()
+    .min(100, 'Distancia de 100 km a 100 milhoes de km')
+    .max(100_000_000, 'Distancia de 100 km a 100 milhoes de km')
+    .nullable()
+    .optional(),
 })
 
 export type PatchBodyInput = z.infer<typeof patchBodySchema>

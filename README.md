@@ -67,7 +67,7 @@ que já tem luas não pode virar lua.
 
 | Tabela | O que guarda |
 | --- | --- |
-| `bodies` | nome, descrição, **raio em km**, largura e altura do mapa, `parent_id`, anéis (`rings`, jsonb), inclinação do eixo (`axial_tilt`, graus), sentido da rotação (`retrograde`), projeção de origem (`source_projection`), miniatura, `revision` |
+| `bodies` | nome, descrição, **raio em km** (a interface mostra e recebe o diâmetro), largura e altura do mapa, `parent_id`, anéis (`rings`, jsonb), inclinação do eixo (`axial_tilt`, graus), sentido da rotação (`retrograde`), projeção de origem (`source_projection`), miniatura, `revision` |
 | `materials` | os materiais de terreno do corpo: nome, fase (`solid`, `liquid` ou `gas`), cor, textura |
 | `layers` | as três camadas raster, em PNG (`terrain`, `territory`, `biome`) |
 | `territories` | países, mares e zonas: nome, cor, ficha (governo, população...) |
@@ -138,12 +138,15 @@ O botão **+ Lua** ao lado de um planeta cria uma lua já vinculada a ele.
 
 ### Tamanho
 
-O raio em km é a medida física do corpo. É com ele que o editor calcula a
-**área real** de cada país, mar e bioma em km². O mapa é equirretangular, e a
+O tamanho do corpo se dá pelo **diâmetro em km**, em toda a interface:
+na criação, na engrenagem, no cartão do atlas, nos anéis e na distância das
+luas ("= 3,4 diâmetros do planeta"). O banco guarda o raio (metade do
+diâmetro), que é o que entra nas contas de física; a conversão é só na
+tela. É com esse tamanho que o editor calcula a **área real** de cada país, mar e bioma em km². O mapa é equirretangular, e a
 área de cada linha de pixels encolhe rumo aos polos. A resolução do mapa é
 outra coisa: só o nível de detalhe do desenho.
 
-O nome, a descrição, o raio e a órbita se editam no botão de engrenagem ao
+O nome, a descrição, o diâmetro e a órbita se editam no botão de engrenagem ao
 lado do nome, no editor. Essas mudanças são gravadas na hora.
 
 ### Ferramentas
@@ -220,13 +223,31 @@ problema.
 
 As abas aparecem conforme o corpo:
 
-- **Países**, **Mares** e **Zonas** só aparecem se houver material daquela
-  fase.
+- **Países**, **Águas** e **Zonas** só aparecem se houver material daquela
+  fase. Águas é tudo que é corpo d'água pintado: oceano, mar, golfo, lago,
+  rio...
 - **Biomas** só aparece se houver material sólido.
 - **Pontos** e **Terreno** sempre aparecem.
 
 O painel tem dois níveis, a lista ou a ficha do item escolhido, e a seta no
-topo da ficha volta para a lista.
+topo da ficha volta para a lista. Quando se chega a uma ficha por outra (o
+bioma pela ficha do país, o país pela ficha do bioma), a seta volta para a
+ficha de onde se veio.
+
+**Países, biomas e águas se ligam pela pintura**, como o ponto e o país dele:
+nada é guardado à parte, então repintar uma fronteira já muda as fichas.
+
+- **Ficha do país:** uma barra com a mistura de biomas (passe o mouse para
+  ver cada tipo), a legenda dos tipos com 3% ou mais, e a lista das áreas de
+  bioma dentro dele, da maior para a menor; também as águas que o banham.
+- **Ficha do bioma:** em que país ele fica (ou em quais, com quanto em cada
+  um, se foi pintado à mão atravessando fronteira).
+- **Ficha da água:** os países banhados (ou "às margens", num lago ou rio)
+  e as outras águas com que ela se liga.
+- **Aba Biomas:** filtro por **país** (ou "fora de qualquer país"), busca
+  pelo nome, pelo tipo ou pelo país, e a ordem de sempre. Em "Todos", cada
+  linha mostra o país do bioma; filtrando, a fatia do país que ele ocupa.
+  O filtro fica até se trocar, mesmo indo e voltando de uma ficha.
 
 Com 8 itens ou mais, a lista ganha **busca** e **ordem**:
 - a busca ignora acentos ("ozeria" acha Ozéria) e o Esc limpa o campo;
@@ -320,7 +341,8 @@ vertical nada muda: em cima e embaixo ficam os polos.
 
 ### Visões
 
-`1` Política, `2` Biomas, `3` Mista (o bioma em hachura sobre a cor do país).
+`1` Biomas (a visão padrão, no mapa e no globo), `2` Política, `3` Mista (o
+bioma em hachura sobre a cor do país).
 Na ficha de um território, o botão de olho abre o **recorte isolado**, com
 exportação em PNG e SVG. Um território que passa pela emenda lateral do mapa
 (metade colada na borda esquerda, metade na direita) aparece junto no
@@ -344,11 +366,42 @@ dá para passear pelo sistema. O botão **Sistema** esconde os vizinhos, e
 **Fronteiras** liga e desliga as fronteiras e a costa na esfera (ligadas por
 padrão, como no mapa plano).
 
-A pele da esfera sai do desenho vetorial do mapa, ampliado até ~16 Mpx e
-lido com interpolação bilinear. Costa e fronteiras não são pintadas nela:
-os contornos vetoriais são levados para a esfera e riscados direto na tela a
-cada quadro, com espessura fixa. Por isso continuam finos e lisos em
-qualquer zoom.
+A pele da esfera sai do desenho vetorial do mapa, ampliado até ~16 Mpx.
+Costa e fronteiras não são pintadas nela: os contornos vetoriais são levados
+para a esfera e riscados direto na tela a cada quadro, com espessura fixa.
+Por isso continuam finos e lisos em qualquer zoom.
+
+**A esfera é desenhada pela placa de vídeo** (WebGL2). Ela gira a 60 quadros
+por segundo e em resolução cheia, com mipmaps, então a pele não cintila
+quando o mapa inteiro cabe em poucos pixels. O giro anda no próprio laço de
+desenho, sem passar pelo React. Os contornos têm níveis de detalhe pelo zoom
+(de longe, um ponto a cada 2, 4, 8... pixels do mapa), e os pedaços que estão
+inteiros atrás do globo são pulados sem conta. Sem WebGL2, ou se a placa
+cair, volta a conta na CPU de antes, sem nuvens.
+
+**Nuvens**: todo corpo com água (mais de ~0,5% de líquido) ganha nuvens no
+globo. Elas vêm **ligadas ao ver** e **desligadas ao editar**, porque
+escondem o que se pinta; o botão **Nuvens** troca, e trocar de modo volta ao
+padrão do modo. São inventadas, mas seguem regras:
+
+- **onde:** mais nuvem onde há água por perto (a água do mapa, borrada por
+  centenas de km), mas a terra também tem a dela;
+- **por latitude:** convergência do equador cheia, desertos dos ~25° limpos,
+  tempestades dos ~55°, ar polar seco;
+- **como andam:** com os ventos de cada faixa (alísios para oeste, ventos de
+  oeste nas latitudes médias, polares de leste) e ao contrário num corpo
+  retrógrado. Duas camadas de ruído se revezam, então elas mudam de forma
+  sem nunca esticar demais;
+- **detalhes:** fazem sombra no chão, ficam mais densas perto da borda do
+  disco, e de perto ganham um detalhe miúdo calculado na hora;
+- **no céu também:** os vizinhos (as luas vistas do planeta, o planeta e as
+  luas irmãs vistos de uma lua) são desenhados pela placa com as nuvens
+  **deles**, tiradas da água de cada um (do rascunho, se houver). O botão
+  Nuvens aparece se o corpo em foco ou algum vizinho à vista tiver água.
+
+O ruído das nuvens é gerado uma vez, na própria placa, uma faixa por quadro,
+e elas entram suavemente quando ficam prontas. Nada disso é salvo: as nuvens
+são só da visualização.
 
 #### Editar no globo
 
@@ -387,9 +440,28 @@ e no fundo do céu. A roda do mouse afasta a câmera para ver o sistema
 inteiro. Vista de uma lua, a órbita anda mais devagar.
 
 A escala real não cabe na tela (a Lua vista da Terra ficaria a 60 raios de
-distância). Por isso as distâncias são artísticas e os tamanhos aparentes
-são comprimidos: um corpo maior continua maior, e um satélite minúsculo ainda
-aparece como um ponto.
+distância). Por isso os tamanhos aparentes são comprimidos: um corpo maior
+continua maior, e um satélite minúsculo ainda aparece como um ponto. Por
+padrão, o sistema é **compacto**: todo mundo pertinho, em fila, na ordem do
+atlas (da lua mais perto para a mais longe).
+
+Quando alguma lua tem **distância** escolhida (ver *Rotação e órbita*),
+aparece o botão **Distâncias reais**. Ele abre, por cima do globo, um
+esquema plano do sistema visto de cima e **em escala**: o planeta no meio, a
+órbita de cada lua como um círculo, cada corpo do seu tamanho (ou um ponto,
+se for pequeno demais), com a distância e o mês ao lado, o limite de Roche
+tracejado e uma régua em km. Clicar num corpo vai até ele. As luas sem
+distância são listadas embaixo. No globo, cada lua com distância anda no
+seu mês.
+
+**Nomes dos países no globo:** no enquadramento normal o globo fica sem
+nomes. Aproximando (o raio do globo passa de 0,45 do lado menor da tela),
+eles surgem aos poucos, com a mesma diagramação do mapa plano: o tamanho da
+letra sai do tamanho do país **na tela agora** (a área encolhe com a
+latitude e perto da borda do disco), país pequeno demais fica sem nome,
+nenhum nome pisa em outro nem num ponto, e perto da borda o nome some. O
+país selecionado sempre tem nome. O botão **Nomes** do mapa vale também no
+globo.
 
 **Regra dos vizinhos:** quem não está em foco aparece sempre na **visão de
 biomas** (o chão com as texturas e os biomas por cima, sem países), qualquer
@@ -412,10 +484,51 @@ norte, como a Terra: a superfície anda da esquerda para a direita) e
 **Retrógrada** (ao contrário, como Vênus). A prévia mostra o sentido com uma
 seta em volta do polo, e o giro automático do globo segue a escolha.
 
+### Rotação e órbita
+
+Ainda na engrenagem, a seção **Rotação** (num planeta) ou **Rotação e órbita**
+(numa lua) controla o tempo:
+
+- **Duração do dia**, em horas (de 0,5 h a 100.000 h), com atalhos para Terra,
+  Marte, Júpiter e Vênus. Planeta sem escolha tem 24 h.
+- Numa lua, **Travada pela maré** (o padrão: mostra sempre a mesma face ao
+  planeta, como a Lua, e o dia e a noite duram o mês) ou **Gira livre**, com
+  o dia que se escolher.
+- Numa lua, a **distância** do centro do planeta, em km, digitada ou num
+  controle deslizante logarítmico. Vazia, o globo escolhe. Os atalhos põem a
+  lua **beirando Roche**, num **mês de 24 h** ou **longe da maré** (a
+  distância a partir da qual ela ainda giraria livre hoje).
+
+Com a distância, a seção faz as contas ao vivo (`packages/shared/src/orbits.ts`):
+
+| Linha | Conta |
+|---|---|
+| Mês | 3ª lei de Kepler |
+| Dia | travada: o mês; livre: avisa se a maré já a teria travado |
+| Roche | limite de lua rígida (1,26) e fluida (2,44): dentro, ela vira anel |
+| Travamento | Gladman et al. (1996), rigidez de rocha, sistema de 4,5 bilhões de anos; cresce com a distância à sexta potência |
+| Maré | massa / distância³, em vezes a da Lua na Terra |
+| No céu | diâmetro aparente de um visto do outro, em graus e em Luas cheias |
+
+O app não guarda massa: ela sai do tamanho do corpo, com uma densidade suposta pelo
+tamanho (gigante gasoso 1,3 g/cm³; rochoso grande 5; lua 3,3). As contas são
+de ordem de grandeza. Uma lua perto do planeta quase sempre está travada: o
+que lhe dá dia e noite é o mês curto, não o giro próprio.
+
+No globo, **uma hora do mundo dura ~0,65 s**: um dia de 24 h dá uma volta a
+cada ~16 s, e cada corpo gira na proporção do seu dia (entre 0,1x e 8x, para
+não parar nem virar borrão). Cada lua com distância anda no seu mês, na
+mesma escala (entre 6 s e 4 min por volta). A lua travada gira junto com a
+órbita: vista do planeta, mostra sempre a mesma face; vista dela, o planeta
+fica parado no mesmo ponto do céu.
+
+No atlas, as luas de cada planeta vêm **da mais perto para a mais longe**; as
+sem distância vêm depois, pelo nome. O cartão da lua mostra a distância.
+
 ### Anéis
 
-Na engrenagem do corpo, ligue **Anéis** e ajuste onde começam e terminam (em
-múltiplos do raio), a opacidade e as duas cores. **Sortear faixas** troca o
+Na engrenagem do corpo, ligue **Anéis** e ajuste onde começam e terminam (o
+diâmetro do anel em múltiplos do diâmetro do corpo, com o valor em km), a opacidade e as duas cores. **Sortear faixas** troca o
 desenho das faixas e falhas sem mudar as cores. O gigante gasoso já nasce
 com anéis. No globo, a metade de trás do anel passa atrás do planeta, e o
 anel inclina junto quando você arrasta para cima ou para baixo.
@@ -462,7 +575,7 @@ anel inclina junto quando você arrasta para cima ou para baixo.
 
 ### Hidrografia automática (experimental)
 
-Com **Detectar hidrografia ao salvar** ligado (aba Mares, editando; fica
+Com **Detectar hidrografia ao salvar** ligado (aba Águas, editando; fica
 lembrado neste navegador), o editor descobre pela forma o que é cada água.
 A detecção varre o mapa inteiro (~0,5 s), então não roda a cada pincelada:
 roda **ao salvar**, antes de gravar, ou quando se pede (**detectar agora**,
@@ -484,7 +597,7 @@ ao lado do interruptor). Entrar em edição não muda nada.
   a ficha mostra o porquê (ex.: "16 mil km² · 1 boca de 232 km").
 - **Nome inventado:** tipo + um nome de fantasia ("Baía de Tairror"). Se o
   tipo muda (abrir um canal até o mar faz o lago virar laguna), só o
-  prefixo troca. Recortar o oceano com **Novo mar** também dá tipo e nome.
+  prefixo troca. Recortar o oceano com **Nova água** também dá tipo e nome.
 - **A mão manda:** escolher o tipo na ficha congela o tipo (**redetectar**
   volta ao automático); editar o nome congela o nome (**nome automático**
   inventa outro). Os mares que já existiam ganham tipo, mas mantêm o nome.
@@ -497,6 +610,99 @@ selecionando o próprio corpo d'água ou o país em volta, eles aparecem.
 Recortar o oceano mundial em oceanos e mares continua com quem desenha;
 delta, estuário, pântano e afins não são formas de água pintada e ficam
 de fora.
+
+### Relevo, clima e biomas sugeridos
+
+O botão **Relevo** (barra de cima, editando; atalho `R`) troca o painel da
+direita pelo painel de relevo. Nele você **marca o que é cada região**, com
+o laço, o pincel ou o balde de sempre, e o editor gera a altitude sozinho.
+Classes de terra só pintam terra e classes de mar só pintam água. O que
+não for marcado fica **automático**: a terra sobe devagar da costa para o
+interior, e o mar desce em plataforma, talude e planície abissal.
+
+| Terra | Altitude e forma |
+| --- | --- |
+| Terras baixas | 0–100 m, côncava, mal drenada (vira pântano/várzea) |
+| Planície | 0–200 m, plana |
+| Colinas | ondulado suave, 50–150 m de desnível |
+| Morros e serras baixas | picos de 300 a 1.000 m |
+| Planalto / chapada | 400–1.200 m, topo plano com escarpa |
+| Altiplano | 2.500–4.500 m, plano |
+| Montanhas | picos de 1.500 a 3.500 m |
+| Cordilheira | picos de 3.500 m até o teto do painel, mais altos no eixo |
+| Vulcão | cone com cratera |
+| Vale / cânion | traço que rebaixa o terreno |
+
+| Mar | Profundidade |
+| --- | --- |
+| Plataforma continental | −20 a −200 m |
+| Planície abissal | −4.000 a −5.500 m |
+| Dorsal oceânica | crista até ~−1.500 m, com fenda no eixo |
+| Fossa | −7.000 a −11.000 m |
+| Montes submarinos | cones que sobem até ~−300 m e nunca furam a superfície |
+
+**Gerar altitude** roda num worker, fora da tela, e leva ~4 s no
+Valenzia (4096×2048). **Sortear outro** troca a semente: com a mesma
+semente e as mesmas marcas, o mapa sai sempre igual. O gerador alterna
+trechos calmos (com passos e gargantas) e trechos de picos, dá a cada
+cordilheira alguns cumes bem mais altos, e cava vales com erosão
+(opcional). As regras duras são: terra ≥ +1 m, mar ≤ −1 m, e paredão na
+costa só em montanha e cordilheira. Os controles deslizantes ajustam o pico das
+cordilheiras, o quanto o relevo é acidentado, a altura dos continentes, a
+temperatura e a chuva do planeta.
+Repintar o terreno ou as marcas depois avisa que é preciso **gerar de novo**.
+
+**Clima.** A conta roda em ¼ da resolução:
+
+- **Temperatura:** depende da latitude e da inclinação do eixo, e cai
+  6,5 °C por km de altitude.
+- **Vento:** segue as faixas de latitude (alísios, ventos de oeste,
+  polares), invertidas se a rotação for retrógrada.
+- **Chuva:** a umidade que o vento carrega do mar chove na subida da serra
+  (barlavento) e falta atrás dela (sotavento, a sombra de chuva). A ZCIT,
+  as altas subtropicais e as frentes de latitude média também pesam.
+- **Drenagem:** um priority-flood acha os rios grandes e as bacias sem
+  saída.
+
+As vistas **Marcas, Altitude** (com curvas de nível a cada 500 m),
+**Temperatura, Chuva, Vento e Biomas** mostram cada camada. Passar o mouse
+dá a leitura do ponto, por exemplo "Cordilheira · 3.045 m · 7 °C ·
+870 mm/ano · barlavento · Campo de altitude".
+
+**Biomas sugeridos.** A lista de biomas agora tem grupos: tropical,
+temperado, frio, montanha, úmido, árido e especial. A sugestão escolhe o
+bioma de cada pixel nesta ordem:
+
+1. gelo;
+2. andares de altitude: linha das árvores pela latitude, nival, páramo,
+   campo de altitude, tundra alpina, floresta nebular a barlavento;
+3. vulcão;
+4. costa: mangue, restinga;
+5. alagados: pântano, várzea, turfeira;
+6. rios no seco: mata ciliar, oásis, salar;
+7. matriz de Whittaker (temperatura × chuva).
+
+Depois um filtro tira o confete. **Aplicar biomas** pinta cada mancha como
+um bioma **automático** (selo "auto", nome inventado tipo "Savana de
+Tairror"), mas só onde não há bioma ou onde o bioma era automático. A
+mancha é **cortada na fronteira**: cada área automática fica num país só, e
+a contagem da prévia já conta assim. Pedacinhos que o corte deixa pequenos
+demais entram na área vizinha do mesmo país. **O que
+foi pintado à mão nunca é tocado.** Reaplicar troca os automáticos de
+antes, e tudo vai num passo só do Ctrl+Z. Editar um bioma automático o
+torna manual.
+
+**Fora do modo Relevo:**
+
+- **Sombrear relevo** (menu "Mais opções") dá sombra às encostas nas vistas normais.
+- A ficha de um **ponto** ganha uma linha de clima, por exemplo "Planalto a
+  1.100 m, a sotavento: frio e seco (12 °C, 600 mm/ano)". É o caso da
+  cidade no planalto atrás da serra.
+
+Ao salvar, a altitude e as marcas vão para o banco como camadas extras
+(`relief` e `elevation`, opcionais; mapas antigos continuam abrindo), junto
+com os ajustes do painel. **O clima não é gravado**: ele é refeito a partir
+da altitude quando você precisa dele.
 
 ### Pontos
 
@@ -511,7 +717,7 @@ gravação:
 
 | Onde | Quando | O que vai |
 | --- | --- | --- |
-| **Rascunho** (IndexedDB do navegador, um por mapa) | sozinho, 4 s depois de cada alteração | fichas e as três camadas |
+| **Rascunho** (IndexedDB do navegador, um por mapa) | sozinho, 4 s depois de cada alteração | fichas, as três camadas e, se houver, marcas de relevo e altitude |
 | **Banco** (Postgres, via API) | **Salvar** (menu ou `Ctrl+S`) | tudo numa transação só, mais a miniatura do atlas |
 
 Cada Salvar envia a `revision` que o editor leu. Se alguém salvou o mesmo

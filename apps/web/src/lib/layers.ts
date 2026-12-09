@@ -732,6 +732,8 @@ export interface ViewOptions {
   showBorders: boolean
   /** Escurece a costa (troca de fase). Padrao: sim. O globo desliga. */
   coastLine?: boolean
+  /** Sombra das encostas por cima do mapa (com altitude gerada). */
+  reliefShade?: boolean
 }
 
 export function hexToRgb(hex: string): [number, number, number] {
@@ -1519,6 +1521,47 @@ export function slotNeighbors(layer: Uint16Array, width: number, height: number)
     const b = key % 65536
     link(a, b)
     link(b, a)
+  }
+  return out
+}
+
+/**
+ * Quanto de cada slot de `a` cai em cada slot de `b` (km2): bioma x pais.
+ * Nao e um vinculo guardado -- e lido da pintura, como o dono de um ponto,
+ * e por isso repintar a fronteira ja muda a conta. Percorre o mapa por
+ * trechos iguais, entao custa pouco mais que ler as duas camadas.
+ */
+export function slotOverlap(
+  a: Uint16Array,
+  b: Uint16Array,
+  width: number,
+  height: number,
+  rowArea: Float64Array,
+): Map<number, Map<number, number>> {
+  const sums = new Map<number, number>()
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    const px = rowArea[y]
+    let x = 0
+    while (x < width) {
+      const va = a[row + x]
+      const vb = b[row + x]
+      let end = x + 1
+      while (end < width && a[row + end] === va && b[row + end] === vb) end++
+      if (va !== 0 && vb !== 0) {
+        const key = va * 65536 + vb
+        sums.set(key, (sums.get(key) ?? 0) + (end - x) * px)
+      }
+      x = end
+    }
+  }
+  const out = new Map<number, Map<number, number>>()
+  for (const [key, km2] of sums) {
+    const va = Math.floor(key / 65536)
+    const vb = key % 65536
+    let inner = out.get(va)
+    if (!inner) out.set(va, (inner = new Map()))
+    inner.set(vb, km2)
   }
   return out
 }

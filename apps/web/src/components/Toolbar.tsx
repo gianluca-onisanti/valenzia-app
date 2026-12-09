@@ -18,6 +18,8 @@ interface ToolbarProps {
   onToggleLabels: () => void
   showGuides: boolean
   onToggleGuides: () => void
+  /** Ja ha altitude gerada: da para sombrear o relevo nas vistas normais. */
+  canShadeRelief: boolean
   showPois: boolean
   onTogglePois: () => void
   erasing: boolean
@@ -27,6 +29,9 @@ interface ToolbarProps {
   /** Visualizacao x edicao: um modo so para o mapa e o globo. */
   editing: boolean
   onToggleEditing: () => void
+  /** O modo Relevo (so editando): marcar o relevo e gerar altitude e clima. */
+  relief: boolean
+  onToggleRelief: () => void
   dirty: boolean
   status: string | null
   busy: boolean
@@ -39,12 +44,12 @@ interface ToolbarProps {
 }
 
 const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
-  { id: 'politica', label: 'Politica', hint: 'So as cores dos paises e mares (1)' },
   {
     id: 'biomas',
     label: 'Biomas',
-    hint: 'So as cores dos biomas, com as fronteiras por cima (2)',
+    hint: 'So as cores dos biomas, com as fronteiras por cima (1)',
   },
+  { id: 'politica', label: 'Politica', hint: 'So as cores dos paises e das aguas (2)' },
   { id: 'mista', label: 'Mista', hint: 'Bioma em hachura sobre a cor do pais (3)' },
 ]
 
@@ -125,6 +130,27 @@ export function Toolbar(props: ToolbarProps) {
         </svg>
         {props.editing ? 'Editando' : 'Editar'}
       </button>
+
+      {props.editing && (
+        <button
+          className={'relief-toggle' + (props.relief ? ' active' : '')}
+          aria-pressed={props.relief}
+          title={
+            props.relief
+              ? 'Sair do modo Relevo (R)'
+              : 'Relevo: marque montanhas, planaltos, fossas... e gere altitude, clima e biomas (R)'
+          }
+          onClick={props.onToggleRelief}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <g fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round">
+              <path d="M2.5 19.5l6.5-11 4 6.5 2.5-3.5 6 8z" />
+              <path d="M7.4 11.2l1.6 1.3 1.4-1.4" />
+            </g>
+          </svg>
+          Relevo
+        </button>
+      )}
 
       {props.editing && props.activeLabel && (
         <div className="active-paint" title="O que a ferramenta vai aplicar">
@@ -275,6 +301,22 @@ export function Toolbar(props: ToolbarProps) {
             >
               <input type="checkbox" checked={props.showGuides} onChange={props.onToggleGuides} />
               Guias de latitude
+            </label>
+            <label
+              className="menu-toggle"
+              title={
+                props.canShadeRelief
+                  ? 'A sombra das serras e vales por cima do mapa'
+                  : 'Gere a altitude no modo Relevo primeiro'
+              }
+            >
+              <input
+                type="checkbox"
+                disabled={!props.canShadeRelief}
+                checked={!!props.view.reliefShade && props.canShadeRelief}
+                onChange={() => props.onView({ ...props.view, reliefShade: !props.view.reliefShade })}
+              />
+              Sombrear relevo
             </label>
           </div>
         )}

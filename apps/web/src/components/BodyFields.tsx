@@ -1,15 +1,23 @@
+import { useEffect, useState } from 'react'
 import {
   EARTH_RADIUS_KM,
   earthRatio,
   formatKm,
+  formatKmExact,
   formatKm2,
   sphereAreaKm2,
   type BodyTreeNode,
 } from '@valenzia/shared'
 
+const NUM = new Intl.NumberFormat('pt-BR')
+
 export interface BodyFieldValues {
   name: string
   description: string
+  /**
+   * Guardado como raio (e com ele que saem area, massa e orbita), mas o
+   * campo mostra e recebe o diametro.
+   */
   radiusKm: number
   parentId: string | null
 }
@@ -38,6 +46,12 @@ export function BodyFields({
   const set = (patch: Partial<BodyFieldValues>) => onChange({ ...value, ...patch })
   const candidates = planets.filter((p) => p.id !== selfId)
   const ratio = earthRatio(value.radiusKm || 0)
+  // O texto do campo fica a parte: "0", "0," ou "12742," sao passos validos
+  // da digitacao, que o numero sozinho perderia.
+  const [diameterText, setDiameterText] = useState(value.radiusKm ? String(value.radiusKm * 2) : '')
+  useEffect(() => {
+    setDiameterText((t) => (Number(t) / 2 === value.radiusKm ? t : value.radiusKm ? String(value.radiusKm * 2) : ''))
+  }, [value.radiusKm])
 
   return (
     <div className="form-grid">
@@ -53,31 +67,35 @@ export function BodyFields({
       </label>
 
       <label className="form-field">
-        <span>Raio (km)</span>
+        <span>Diametro (km)</span>
         <input
           type="number"
-          min={1}
-          step={1}
-          value={value.radiusKm || ''}
-          onChange={(e) => set({ radiusKm: Number(e.target.value) })}
+          min={0.001}
+          step="any"
+          inputMode="decimal"
+          value={diameterText}
+          onChange={(e) => {
+            setDiameterText(e.target.value)
+            set({ radiusKm: Number(e.target.value) / 2 })
+          }}
           required
         />
         <small className="muted">
           {value.radiusKm > 0
-            ? 'Diametro ' + formatKm(value.radiusKm * 2) + ' · superficie ' +
+            ? 'Raio ' + formatKmExact(value.radiusKm) + ' · superficie ' +
               formatKm2(sphereAreaKm2(value.radiusKm)) + ' · ' +
               ratio.toFixed(2).replace('.', ',') + 'x a Terra'
-            : 'A Terra tem ' + formatKm(EARTH_RADIUS_KM)}
+            : 'A Terra tem ' + formatKm(EARTH_RADIUS_KM * 2) + ' de diametro'}
         </small>
         <div className="chips">
           {[
-            { label: 'Lua (1.737)', km: 1737 },
-            { label: 'Marte (3.390)', km: 3390 },
-            { label: 'Terra (6.371)', km: EARTH_RADIUS_KM },
-            { label: 'Jupiter (69.911)', km: 69911 },
+            { name: 'Lua', km: 1737 },
+            { name: 'Marte', km: 3390 },
+            { name: 'Terra', km: EARTH_RADIUS_KM },
+            { name: 'Jupiter', km: 69911 },
           ].map((p) => (
             <button key={p.km} type="button" className="chip" onClick={() => set({ radiusKm: p.km })}>
-              {p.label}
+              {p.name} ({NUM.format(p.km * 2)})
             </button>
           ))}
         </div>

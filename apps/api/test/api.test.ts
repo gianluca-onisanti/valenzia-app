@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
-import type { BodyDocument, BodyTreeNode } from '@valenzia/shared'
+import { DEFAULT_RELIEF, toElevationValue, type BodyDocument, type BodyTreeNode } from '@valenzia/shared'
 import { buildApp } from '../src/app'
 import { createDb } from '../src/db/client'
 import { runMigrations } from '../src/db/migrate'
@@ -167,6 +167,78 @@ describe('API de corpos', () => {
     expect(after.body.revision).toBe(1)
   })
 
+  it('guarda o relevo: marcas, altitude, configuracoes e biomas automaticos', async (ctx) => {
+    if (!available) return ctx.skip()
+    const body = await createBlank('Relevo')
+    const w = body.width
+    const h = body.height
+    // Camada opcional que ainda nao existe: 204, sem erro.
+    const none = await fetch(base + '/api/bodies/' + body.id + '/layers/elevation')
+    expect(none.status).toBe(204)
+    expect(body.relief).toBeNull()
+
+    const terrain = new Uint16Array(w * h)
+    const marks = new Uint16Array(w * h)
+    const elevation = new Uint16Array(w * h).fill(toElevationValue(-4000))
+    for (let i = 0; i < w * h; i++) {
+      if (i % w > w / 2) {
+        terrain[i] = 1
+        marks[i] = 8 // cordilheira
+        elevation[i] = toElevationValue(2500 + (i % 7))
+      }
+    }
+    const relief = { ...DEFAULT_RELIEF, seed: 42, peak: 7000 }
+    const form = new FormData()
+    form.append(
+      'document',
+      JSON.stringify({
+        expectedRevision: 0,
+        name: 'Relevo',
+        materials: body.materials,
+        territories: [],
+        biomes: [{ id: randomUUID(), slot: 1, name: 'Selva de Talvora', type: 'selva', auto: true }],
+        pois: [],
+        relief,
+      }),
+    )
+    form.append('terrain', new Blob([await encodeLayerPng(terrain, w, h)]), 'terrain.png')
+    form.append('territory', new Blob([await encodeLayerPng(new Uint16Array(w * h), w, h)]), 'territory.png')
+    form.append('biome', new Blob([await encodeLayerPng(new Uint16Array(w * h), w, h)]), 'biome.png')
+    form.append('relief', new Blob([await encodeLayerPng(marks, w, h)]), 'relief.png')
+    form.append('elevation', new Blob([await encodeLayerPng(elevation, w, h)]), 'elevation.png')
+    const saved = await call<BodyDocument>('/api/bodies/' + body.id + '/document', {
+      method: 'PUT',
+      body: form,
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body.relief).toEqual(relief)
+    expect(saved.body.biomes[0]).toMatchObject({ type: 'selva', auto: true })
+    for (const [kind, layer] of [
+      ['relief', marks],
+      ['elevation', elevation],
+    ] as const) {
+      const res = await fetch(base + '/api/bodies/' + body.id + '/layers/' + kind)
+      expect(res.status).toBe(200)
+      const back = await decodeLayerPng(Buffer.from(await res.arrayBuffer()))
+      expect(Array.from(back.layer)).toEqual(Array.from(layer))
+    }
+
+    // Salvar sem as camadas do relevo (nada mudou nelas) nao as apaga.
+    const again = new FormData()
+    again.append(
+      'document',
+      JSON.stringify({ expectedRevision: 1, name: 'Relevo 2', materials: body.materials, territories: [], biomes: [], pois: [] }),
+    )
+    for (const kind of ['terrain', 'territory', 'biome']) {
+      again.append(kind, new Blob([await encodeLayerPng(kind === 'terrain' ? terrain : new Uint16Array(w * h), w, h)]), kind + '.png')
+    }
+    const second = await call<BodyDocument>('/api/bodies/' + body.id + '/document', { method: 'PUT', body: again })
+    expect(second.status).toBe(200)
+    expect(second.body.relief).toEqual(relief)
+    const still = await fetch(base + '/api/bodies/' + body.id + '/layers/elevation')
+    expect(still.status).toBe(200)
+  })
+
   it('recusa camada com tamanho diferente do mapa', async (ctx) => {
     if (!available) return ctx.skip()
     const body = await createBlank('Torto')
@@ -215,6 +287,15 @@ describe('API de corpos', () => {
     const gaia = tree.body.find((b) => b.id === planet.id)!
     expect(gaia.moons.map((m) => m.name).sort()).toEqual(['Cronos', 'Selene'])
     expect(tree.body.find((b) => b.id === other.id)).toBeUndefined()
+
+    // As luas vem da mais perto para a mais longe, nao pelo nome.
+    await call('/api/bodies/' + moon.id, json('PATCH', { orbitKm: 400000 }))
+    await call('/api/bodies/' + other.id, json('PATCH', { orbitKm: 43000 }))
+    const ordered = await call<BodyTreeNode[]>('/api/bodies')
+    expect(ordered.body.find((b) => b.id === planet.id)!.moons.map((m) => m.name)).toEqual(['Cronos', 'Selene'])
+    await call('/api/bodies/' + other.id, json('PATCH', { orbitKm: 900000 }))
+    const swapped = await call<BodyTreeNode[]>('/api/bodies')
+    expect(swapped.body.find((b) => b.id === planet.id)!.moons.map((m) => m.name)).toEqual(['Selene', 'Cronos'])
 
     // Excluir o planeta solta as luas, que viram planetas.
     const del = await fetch(base + '/api/bodies/' + planet.id, { method: 'DELETE' })
@@ -389,6 +470,23 @@ describe('API de corpos', () => {
     expect(backwards.body.retrograde).toBe(true)
     const kept = await call<BodyDocument>('/api/bodies/' + gas.body.id, json('PATCH', { axialTilt: 10 }))
     expect(kept.body.retrograde).toBe(true)
+
+    // Dia e distancia: opcionais, e null volta ao padrao.
+    expect(gas.body.rotationHours).toBeNull()
+    expect(gas.body.orbitKm).toBeNull()
+    const spun = await call<BodyDocument>(
+      '/api/bodies/' + gas.body.id,
+      json('PATCH', { rotationHours: 9.9, orbitKm: 43000 }),
+    )
+    expect(spun.body.rotationHours).toBe(9.9)
+    expect(spun.body.orbitKm).toBe(43000)
+    const listed = await call<BodyTreeNode[]>('/api/bodies')
+    expect(listed.body.find((b) => b.id === gas.body.id)?.rotationHours).toBe(9.9)
+    const reset = await call<BodyDocument>('/api/bodies/' + gas.body.id, json('PATCH', { rotationHours: null }))
+    expect(reset.body.rotationHours).toBeNull()
+    expect(reset.body.orbitKm).toBe(43000)
+    const tooFast = await call('/api/bodies/' + gas.body.id, json('PATCH', { rotationHours: 0.1 }))
+    expect(tooFast.status).toBe(400)
 
     const off = await call<BodyDocument>('/api/bodies/' + gas.body.id, json('PATCH', { rings: null }))
     expect(off.body.rings).toBeNull()

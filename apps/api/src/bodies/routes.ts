@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import {
+  ALL_LAYER_KINDS,
+  OPTIONAL_LAYER_KINDS,
   LAYER_KINDS,
   TEMPLATES,
   equirectHeight,
@@ -26,6 +28,7 @@ import {
   createBody,
   deleteBody,
   getDocument,
+  findLayer,
   getLayer,
   getThumbnail,
   listTree,
@@ -35,7 +38,7 @@ import {
 } from './repo'
 
 const idParams = z.object({ id: z.uuid() })
-const layerParams = z.object({ id: z.uuid(), kind: z.enum(LAYER_KINDS as [LayerKind, ...LayerKind[]]) })
+const layerParams = z.object({ id: z.uuid(), kind: z.enum(ALL_LAYER_KINDS as [LayerKind, ...LayerKind[]]) })
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value)
@@ -75,6 +78,13 @@ export async function bodyRoutes(app: FastifyInstance, opts: { db: Database }) {
 
   app.get('/api/bodies/:id/layers/:kind', async (request, reply) => {
     const { id, kind } = parse(layerParams, request.params)
+    // Camada opcional (relevo, altitude) que nunca foi gerada: 204, sem erro
+    // -- o editor comeca com ela vazia.
+    if ((OPTIONAL_LAYER_KINDS as readonly string[]).includes(kind)) {
+      const png = await findLayer(db, id, kind)
+      if (!png) return reply.code(204).header('cache-control', NO_STORE).send()
+      return reply.header('content-type', 'image/png').header('cache-control', NO_STORE).send(png)
+    }
     const png = await getLayer(db, id, kind)
     return reply.header('content-type', 'image/png').header('cache-control', NO_STORE).send(png)
   })
@@ -190,7 +200,8 @@ export async function bodyRoutes(app: FastifyInstance, opts: { db: Database }) {
 
   /**
    * O Salvar: multipart com `document` (JSON) e as camadas `terrain`,
-   * `territory` e `biome` em PNG, mais a `thumbnail` opcional.
+   * `territory` e `biome` em PNG, mais as opcionais `relief`, `elevation` e
+   * `thumbnail`.
    */
   app.put('/api/bodies/:id/document', async (request) => {
     const { id } = parse(idParams, request.params)
@@ -210,6 +221,8 @@ export async function bodyRoutes(app: FastifyInstance, opts: { db: Database }) {
       terrain: files.terrain,
       territory: files.territory,
       biome: files.biome,
+      relief: files.relief,
+      elevation: files.elevation,
       thumbnail: files.thumbnail,
     })
   })

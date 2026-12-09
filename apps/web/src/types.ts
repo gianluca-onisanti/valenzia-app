@@ -19,8 +19,8 @@ export type {
   WorldContent as World,
 } from '@valenzia/shared'
 
-/** Qual camada a ferramenta esta pintando. */
-export type PaintLayer = 'territory' | 'biome' | 'terrain'
+/** Qual camada a ferramenta esta pintando ('relief': as marcas do modo Relevo). */
+export type PaintLayer = 'territory' | 'biome' | 'terrain' | 'relief'
 
 export type Tool = 'move' | 'select' | 'bucket' | 'lasso' | 'brush' | 'cut'
 

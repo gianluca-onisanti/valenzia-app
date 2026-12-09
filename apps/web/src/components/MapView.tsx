@@ -53,7 +53,7 @@ import {
   type Shape,
 } from '../lib/vectorPaint'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
-import { layoutLabels, type PoiSide } from '../lib/labels'
+import { labelFont, layoutLabels, type PoiSide } from '../lib/labels'
 import { DETAIL_SCALE, hiddenWater } from '../lib/hydro'
 import { cutLayer, gestureOf } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
@@ -93,6 +93,8 @@ export interface MapViewHandle {
    * `terrain`, o chao (usado pelo desenho vetorial) e repintado junto.
    */
   repaint(rect: Rect | null, terrain?: boolean): void
+  /** Redesenha a tela sem repintar a textura (a sobreposicao mudou por fora). */
+  refresh(): void
   /** A textura do mapa em tamanho real, para quem precisar dela pronta. */
   texture(): HTMLCanvasElement | null
   /** So o chao, com texturas, em tamanho real. */
@@ -167,12 +169,26 @@ interface MapViewProps {
   showGuides: boolean
   /** Rios, lagoas e enseadas, com quem esta em volta: de longe somem (ver hiddenWater). */
   detailWater?: Map<number, Set<number>>
+  /** As marcas do modo Relevo: a camada que o pincel pinta com `paintLayer` 'relief'. */
+  relief?: Uint16Array
+  /** Desenho por cima do mapa (marcas, altitude, clima), no tamanho do mapa. */
+  overlay?: MapOverlay | null
+  /** Texto extra do que esta sob o mouse (altitude, clima...), pelo pixel. */
+  hoverInfo?: (x: number, y: number) => string | null
 }
 
-/** Fonte dos nomes de pais e de mar (italico): a mesma na medida e no desenho. */
-function labelFont(size: number, sea: boolean): string {
-  return (sea ? 'italic 600 ' : '600 ') + size.toFixed(1) + 'px Inter, Segoe UI, sans-serif'
+/**
+ * Uma camada desenhada por cima do mapa, do tamanho dele. Quem a fornece sabe
+ * desenha-la: `paint` refaz um retangulo (ou tudo, com null) a partir dos
+ * dados de agora -- e chamado a cada pincelada na camada de relevo.
+ */
+export interface MapOverlay {
+  canvas: HTMLCanvasElement
+  paint(rect: Rect | null): void
+  /** Opacidade do desenho sobre o mapa (0 a 1). */
+  alpha: number
 }
+
 /** A fonte do nome de um ponto, igual a de .poi-name no CSS. */
 const POI_NAME_FONT = '600 11.5px Inter, Segoe UI, sans-serif'
 /** Abaixo deste zoom os pontos ficam so com o alfinete. */
@@ -224,6 +240,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     showPois,
     showLabels,
     showGuides,
+    relief,
+    overlay = null,
+    hoverInfo,
   } = props
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -358,7 +377,13 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   const cutting = tool === 'cut'
   const targetLayer: PaintLayer = cutting ? cutLayer(paintLayer) : paintLayer
   const activeLayer =
-    targetLayer === 'territory' ? territory : targetLayer === 'biome' ? biome : base.terrain
+    targetLayer === 'territory'
+      ? territory
+      : targetLayer === 'biome'
+        ? biome
+        : targetLayer === 'relief' && relief
+          ? relief
+          : base.terrain
   // No terreno nao existe "apagar": todo pixel e de algum material.
   const pintandoTerreno = targetLayer === 'terrain'
   const paintValue = cutting || (erasing && !pintandoTerreno) ? 0 : activeSlot
@@ -394,6 +419,20 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     },
     [base, territory, biome, palette, view],
   )
+
+  /**
+   * Repinta o que a pincelada mudou. Na camada de relevo so a sobreposicao
+   * muda: o mapa por baixo (e o contorno vetorial dele) segue valendo.
+   */
+  const paintDirty = (rect: Rect) => {
+    if (targetLayer === 'relief') {
+      overlay?.paint(padRect(rect, 1, base))
+      bumpFrame((n) => n + 1)
+      for (const listener of repaintListeners.current) listener(rect)
+      return
+    }
+    repaint(rect, pintandoTerreno)
+  }
 
   useLayoutEffect(() => {
     const canvas = document.createElement('canvas')
@@ -672,6 +711,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           ctx.drawImage(composite.canvas, 0, 0)
           if (selectionMask) ctx.drawImage(selectionMask.canvas, selectionMask.x, selectionMask.y)
         }
+        if (overlay) {
+          ctx.globalAlpha = overlay.alpha
+          ctx.drawImage(overlay.canvas, 0, 0)
+          ctx.globalAlpha = 1
+        }
       })
     }
 
@@ -821,6 +865,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       fit,
       zoomBy: (factor: number) => zoomAt(factor, size.w / 2, size.h / 2),
       repaint,
+      refresh: () => bumpFrame((n) => n + 1),
       texture: () => compositeRef.current?.canvas ?? null,
       ground: () => groundRef.current?.canvas ?? null,
       scene: () => {
@@ -842,7 +887,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
             const changed = op(ink)
             if (changed) {
               dirty = unionRect(dirty, changed)
-              repaint(changed, pintandoTerreno)
+              paintDirty(changed)
             }
             return changed
           },
@@ -967,7 +1012,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       const dirty = acrossSeam(point.x - brushSize, point.x + brushSize, (dx) =>
         stampDisc(activeLayer, base, point.x + dx, point.y, brushSize, paintValue, allowed, journal, keep),
       )
-      if (dirty) repaint(dirty, pintandoTerreno)
+      if (dirty) paintDirty(dirty)
       strokeRef.current = { journal, last: point, dirty }
       return
     }
@@ -1071,7 +1116,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       stroke.last = point
       if (dirty) {
         stroke.dirty = unionRect(stroke.dirty, dirty)
-        repaint(dirty, pintandoTerreno)
+        paintDirty(dirty)
       }
       return
     }
@@ -1125,7 +1170,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           ),
         )
         if (dirty) {
-          repaint(dirty, pintandoTerreno)
+          paintDirty(dirty)
           finishStroke(journal, dirty)
         }
       }
@@ -1153,7 +1198,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           keep,
         )
         if (dirty) {
-          repaint(dirty, pintandoTerreno)
+          paintDirty(dirty)
           finishStroke(journal, dirty)
         }
       } else {
@@ -1173,9 +1218,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     const b = world.biomes.find((e) => e.slot === slotAt(cursor.x, cursor.y, biome))
     const code = base.terrain[py * base.width + px]
     const m = materials.find((x) => x.code === code)
-    const parts = [t?.name, b?.name, m?.name].filter(Boolean)
+    // Com leitura extra (modo Relevo), ela vem primeiro, e so o dono ao lado.
+    const extra = hoverInfo?.(px, py) ?? null
+    const parts = (extra ? [extra, t?.name] : [t?.name, b?.name, m?.name]).filter(Boolean)
     return parts.length > 0 ? parts.join(' · ') : null
-  }, [cursor, slotAt, territory, biome, world, base, materials])
+  }, [cursor, slotAt, territory, biome, world, base, materials, hoverInfo])
 
   const visiblePois = useMemo(
     () => (showPois ? world.pois.filter((p) => visiblePoiTypes.has(p.type)) : []),

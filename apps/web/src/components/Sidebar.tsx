@@ -28,6 +28,13 @@ import type { FrameTarget } from '../lib/framing'
 import { ColorInput, RangeInput } from './DeferredInput'
 import type { PhaseTotals, SliverReport, SpeckReport } from '../lib/layers'
 import { BIOMES, BIOME_TYPES } from '../lib/biomes'
+import { BIOME_GROUPS } from '@valenzia/shared'
+
+/** Os tipos de bioma de cada grupo, na ordem da lista. */
+const BIOMES_BY_GROUP = BIOME_GROUPS.map((g) => ({
+  ...g,
+  types: BIOME_TYPES.filter((t) => BIOMES[t].group === g.id),
+})).filter((g) => g.types.length > 0)
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 import { inventName, renameForType, type HydroGuess } from '../lib/hydro'
 
@@ -41,7 +48,7 @@ type Tab = 'paises' | 'mares' | 'zonas' | 'biomas' | 'pontos' | 'terreno'
 
 const TAB_LABEL: Record<Tab, string> = {
   paises: 'Paises',
-  mares: 'Mares',
+  mares: 'Águas',
   zonas: 'Zonas',
   biomas: 'Biomas',
   pontos: 'Pontos',
@@ -56,14 +63,14 @@ export const PHASE_LABEL: Record<Phase, string> = {
 
 const KIND_LABEL: Record<TerritoryKind, { one: string; many: string; new: string }> = {
   country: { one: 'Pais', many: 'Paises', new: 'Novo pais' },
-  sea: { one: 'Mar', many: 'Mares', new: 'Novo mar' },
+  sea: { one: "Corpo d'água", many: 'Águas', new: 'Nova água' },
   zone: { one: 'Zona', many: 'Zonas', new: 'Nova zona' },
 }
 
 const KIND_HINT: Record<TerritoryKind, string> = {
   country:
     'Crie um pais e use o balde para preencher uma massa de terra inteira num clique, ou o laco e o pincel para recortar na mao.',
-  sea: 'Crie um mar e marque a agua. A tinta nao sobe na terra.',
+  sea: 'Crie uma água (oceano, mar, golfo, lago, rio...) e marque a água. A tinta não sobe na terra.',
   zone: 'Zonas sao regioes da atmosfera de um planeta gasoso: faixas, tempestades, reinos flutuantes. A tinta so pega no gas.',
 }
 
@@ -82,6 +89,10 @@ interface SidebarProps {
   materialStats: Map<number, { area: number; km2: number }>
   /** Id do ponto -> slot do territorio onde ele caiu (0 = nenhum). */
   poiOwners: Map<string, number>
+  /** Bioma -> pais -> km2 em comum, lido da pintura (ver slotOverlap). */
+  biomeOverlap: () => Map<number, Map<number, number>>
+  /** Quem encosta em quem na camada de territorio: pais com pais, agua com pais. */
+  territoryNeighbors: Map<number, Set<number>>
   phaseTotals: PhaseTotals
   onSelect: (selection: Selection) => void
   onPaintWith: (layer: PaintLayer, slot: number) => void
@@ -90,6 +101,8 @@ interface SidebarProps {
   onFrame: (target: FrameTarget, which: { kind: 'territory' | 'biome'; slot: number }) => void
   onCreateTerritory: (kind: TerritoryKind) => void
   onCreateBiome: (type: BiomeType) => void
+  /** O clima do lugar numa frase (com altitude gerada), ou null. */
+  placeClimate?: ((x: number, y: number) => string | null) | null
   onUpdateTerritory: (slot: number, patch: Partial<Territory>) => void
   /** Hidrografia automatica (experimental): ligada ou nao. */
   hydroAuto: boolean
@@ -148,14 +161,81 @@ export function Sidebar(props: SidebarProps) {
   // A aba mora aqui, e nao na lista: a lista some enquanto a ficha esta
   // aberta, e voltar nao pode cair sempre em Paises.
   const [tab, setTab] = useState<Tab | null>(null)
+  /**
+   * De uma ficha para outra (o bioma do pais, o pais do bioma): voltar leva
+   * a ficha de onde se veio, e nao a lista. Um nivel so.
+   */
+  const [trail, setTrail] = useState<{ from: Target; to: Target } | null>(null)
+  /** O filtro de pais da lista de biomas: sobrevive a ida e volta da ficha. */
+  const [biomeCountry, setBiomeCountry] = useState<BiomeCountryFilter>('todos')
   const selectedTab = selected ? tabOf(selected) : null
   useEffect(() => {
     // Voltar da ficha leva a aba dela (a que o botao de voltar anuncia).
     if (selectedTab) setTab(selectedTab)
   }, [selectedTab])
+  useEffect(() => {
+    // Escolheu outra coisa (no mapa, na lista): a volta de antes nao vale mais.
+    setTrail((t) => (t && (!selection || !sameTarget(t.to, selection)) ? null : t))
+  }, [selection])
 
-  if (selected) return <DetailPanel {...props} selected={selected} />
-  return <ListPanel {...props} tab={tab} onTab={setTab} />
+  if (selected) {
+    const fromHere = trail && selection && sameTarget(trail.to, selection) ? trail.from : null
+    const origin = fromHere ? nameOf(world, fromHere) : null
+    const nav: Nav = {
+      go: (target) => {
+        if (selection) setTrail({ from: selection, to: target })
+        props.onSelect(target)
+        if (target.kind === 'poi') {
+          const poi = world.pois.find((p) => p.id === target.id)
+          if (poi) props.onFocus(poi.x, poi.y)
+          return
+        }
+        const stats = (target.kind === 'territory' ? props.territoryStats : props.biomeStats).get(target.slot)
+        if (props.editing) props.onPaintWith(target.kind, target.slot)
+        if (stats) props.onFrame(stats, target)
+      },
+      backTo: origin,
+      back: () => {
+        if (fromHere && origin) nav.go(fromHere)
+        else props.onSelect(null)
+        setTrail(null)
+      },
+    }
+    return <DetailPanel {...props} selected={selected} nav={nav} />
+  }
+  return (
+    <ListPanel
+      {...props}
+      tab={tab}
+      onTab={setTab}
+      biomeCountry={biomeCountry}
+      onBiomeCountry={setBiomeCountry}
+    />
+  )
+}
+
+/** Todos, so os de um pais (slot), ou so os fora de qualquer pais. */
+type BiomeCountryFilter = 'todos' | 'nenhum' | number
+
+type Target = NonNullable<Selection>
+
+/** Andar entre fichas, com a volta para a de onde se veio. */
+interface Nav {
+  go: (target: Target) => void
+  /** O nome da ficha de onde se veio, se for o caso. */
+  backTo: string | null
+  back: () => void
+}
+
+function sameTarget(a: Target, b: Target): boolean {
+  if (a.kind === 'poi') return b.kind === 'poi' && a.id === b.id
+  return b.kind !== 'poi' && a.kind === b.kind && a.slot === b.slot
+}
+
+function nameOf(world: World, target: Target): string | null {
+  if (target.kind === 'territory') return world.territories.find((t) => t.slot === target.slot)?.name ?? null
+  if (target.kind === 'biome') return world.biomes.find((b) => b.slot === target.slot)?.name ?? null
+  return world.pois.find((p) => p.id === target.id)?.name ?? null
 }
 
 /** A aba onde a entidade aparece na lista. */
@@ -226,7 +306,12 @@ function ListSearch(props: {
   )
 }
 
-function ListPanel(props: SidebarProps & { tab: Tab | null; onTab: (tab: Tab) => void }) {
+type ListProps = SidebarProps & {
+  biomeCountry: BiomeCountryFilter
+  onBiomeCountry: (filter: BiomeCountryFilter) => void
+}
+
+function ListPanel(props: ListProps & { tab: Tab | null; onTab: (tab: Tab) => void }) {
   const { world, activePaint } = props
   const tabs = tabsFor(world)
   const setTab = props.onTab
@@ -378,51 +463,36 @@ function ListPanel(props: SidebarProps & { tab: Tab | null; onTab: (tab: Tab) =>
         {tab === 'biomas' && (
           <>
             {props.editing && (
-              <>
+              <details className="biome-new" open={world.biomes.length === 0 || undefined}>
+                <summary>+ Novo bioma</summary>
                 <p className="muted small hint">
                   Escolha um tipo para criar uma area nova, depois marque a area com
                   o laco, o pincel ou o balde. Bioma so pega em terreno solido.
                 </p>
-                <div className="chips">
-                  {BIOME_TYPES.map((type) => (
-                    <button key={type} className="chip" onClick={() => props.onCreateBiome(type)}>
-                      <span className="dot" style={{ background: BIOMES[type].color }} />
-                      {BIOMES[type].label}
-                    </button>
-                  ))}
-                </div>
-              </>
+                {BIOMES_BY_GROUP.map((group) => (
+                  <div key={group.id} className="biome-group">
+                    <h4 className="biome-group-title">{group.label}</h4>
+                    <div className="chips">
+                      {group.types.map((type) => (
+                        <button
+                          key={type}
+                          className="chip"
+                          title={BIOMES[type].hint}
+                          onClick={() => props.onCreateBiome(type)}
+                        >
+                          <span className="dot" style={{ background: BIOMES[type].color }} />
+                          {BIOMES[type].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </details>
             )}
             {!props.editing && world.biomes.length === 0 && (
               <p className="muted small hint">Nenhum ainda.</p>
             )}
-            <ul className="list">
-              {world.biomes.map((biome) => {
-                const stats = props.biomeStats.get(biome.slot)
-                const isPainting =
-                  props.editing && activePaint.layer === 'biome' && activePaint.slot === biome.slot
-                return (
-                  <li key={biome.slot}>
-                    <button
-                      className="row"
-                      title={stats ? formatKm2(stats.km2) : 'Ainda sem pintura'}
-                      onClick={() => {
-                        props.onSelect({ kind: 'biome', slot: biome.slot })
-                        if (props.editing) props.onPaintWith('biome', biome.slot)
-                        if (stats) props.onFrame(stats, { kind: 'biome', slot: biome.slot })
-                      }}
-                    >
-                      <span className="dot" style={{ background: BIOMES[biome.type].color }} />
-                      <span className="row-name">{biome.name}</span>
-                      {isPainting && <span className="badge badge--paint">ativo</span>}
-                      <span className="muted small">
-                        {stats ? percent(stats.km2, props.phaseTotals.km2.solid) : '--'}
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
+            <BiomeList {...props} />
           </>
         )}
 
@@ -826,11 +896,174 @@ function MaterialEditor(props: SidebarProps & { material: Material }) {
   )
 }
 
+/**
+ * A lista de biomas, com busca (pelo nome, pelo tipo ou pelo pais) e filtro
+ * por pais -- com centenas de areas sugeridas, e assim que se acha uma.
+ * O pais de cada area e o que tem mais dela, lido da pintura.
+ */
+function BiomeList(props: ListProps) {
+  const { world, activePaint } = props
+  const [query, setQuery] = useState('')
+  const [sort, setSortState] = useState<SortOrder>(readSort)
+  const setSort = (order: SortOrder) => {
+    setSortState(order)
+    localStorage.setItem(SORT_KEY, order)
+  }
+  const needle = fold(query)
+  const overlap = props.biomeOverlap()
+  const countries = new Map(world.territories.filter((t) => t.kind === 'country').map((t) => [t.slot, t]))
+  /** O pais com mais da area, e quanto dela cai no pais filtrado. */
+  const mainCountry = (b: BiomeArea): Territory | null => {
+    let best: Territory | null = null
+    let most = 0
+    for (const [slot, km2] of overlap.get(b.slot) ?? []) {
+      const t = countries.get(slot)
+      if (t && km2 > most) {
+        best = t
+        most = km2
+      }
+    }
+    return best
+  }
+  const filter = props.biomeCountry
+  const inFilter = (b: BiomeArea): number => {
+    const total = props.biomeStats.get(b.slot)?.km2 ?? 0
+    if (filter === 'todos') return total
+    const inner = overlap.get(b.slot)
+    if (filter === 'nenhum') {
+      let owned = 0
+      for (const [slot, km2] of inner ?? []) if (countries.has(slot)) owned += km2
+      return total - owned > 0.001 * total ? total - owned : 0
+    }
+    return inner?.get(filter) ?? 0
+  }
+
+  // Os paises que tem bioma, para o filtro.
+  const withBiomes = new Map<number, number>()
+  for (const inner of overlap.values()) {
+    for (const [slot, km2] of inner) {
+      if (countries.has(slot)) withBiomes.set(slot, (withBiomes.get(slot) ?? 0) + km2)
+    }
+  }
+  const filterCountries = [...withBiomes.keys()]
+    .map((slot) => countries.get(slot)!)
+    .sort((a, c) => a.name.localeCompare(c.name, 'pt-BR'))
+  const filterGone = typeof filter === 'number' && !countries.has(filter)
+  const active: BiomeCountryFilter = filterGone ? 'todos' : filter
+
+  const rows = world.biomes
+    .map((b) => ({ b, km2: active === filter ? inFilter(b) : props.biomeStats.get(b.slot)?.km2 ?? 0, owner: mainCountry(b) }))
+    .filter(({ km2 }) => active === 'todos' || km2 > 0)
+  const shown = rows.filter(
+    ({ b, owner }) =>
+      !needle ||
+      fold(b.name).includes(needle) ||
+      fold(BIOMES[b.type].label).includes(needle) ||
+      (owner !== null && fold(owner.name).includes(needle)),
+  )
+  if (sort === 'area') shown.sort((a, c) => c.km2 - a.km2)
+  else if (sort === 'nome') shown.sort((a, c) => a.b.name.localeCompare(c.b.name, 'pt-BR'))
+  else shown.reverse()
+  const whole =
+    typeof active === 'number'
+      ? (props.territoryStats.get(active)?.km2 ?? 0)
+      : props.phaseTotals.km2.solid
+
+  if (world.biomes.length === 0) return null
+  return (
+    <>
+      {filterCountries.length > 0 && (
+        <label className="biome-filter">
+          <span className="muted small">País</span>
+          <select
+            value={String(active)}
+            onChange={(e) => {
+              const v = e.target.value
+              props.onBiomeCountry(v === 'todos' || v === 'nenhum' ? v : Number(v))
+            }}
+          >
+            <option value="todos">Todos</option>
+            {filterCountries.map((t) => (
+              <option key={t.slot} value={t.slot}>
+                {t.name}
+              </option>
+            ))}
+            <option value="nenhum">Fora de qualquer país</option>
+          </select>
+        </label>
+      )}
+      {rows.length >= SEARCH_FROM && (
+        <>
+          <ListSearch
+            value={query}
+            onChange={setQuery}
+            placeholder="Buscar bioma, tipo ou país"
+            shown={shown.length}
+            total={rows.length}
+          />
+          <div className="segmented list-sort" role="group" aria-label="Ordem da lista">
+            {(Object.keys(SORT_LABEL) as SortOrder[]).map((order) => (
+              <button
+                key={order}
+                className={sort === order ? 'active' : ''}
+                aria-pressed={sort === order}
+                onClick={() => setSort(order)}
+              >
+                {SORT_LABEL[order]}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {needle && shown.length === 0 && <p className="muted small hint">Nada com "{query.trim()}".</p>}
+      {!needle && rows.length === 0 && <p className="muted small hint">Nenhum bioma aqui.</p>}
+      <ul className="list">
+        {shown.map(({ b: biome, km2, owner }) => {
+          const stats = props.biomeStats.get(biome.slot)
+          const isPainting =
+            props.editing && activePaint.layer === 'biome' && activePaint.slot === biome.slot
+          return (
+            <li key={biome.slot}>
+              <button
+                className="row"
+                title={
+                  BIOMES[biome.type].label +
+                  (stats ? ' · ' + formatKm2(stats.km2) : ' · ainda sem pintura') +
+                  (owner ? ' · ' + owner.name : '')
+                }
+                onClick={() => {
+                  props.onSelect({ kind: 'biome', slot: biome.slot })
+                  if (props.editing) props.onPaintWith('biome', biome.slot)
+                  if (stats) props.onFrame(stats, { kind: 'biome', slot: biome.slot })
+                }}
+              >
+                <span className="dot" style={{ background: BIOMES[biome.type].color }} />
+                <span className="row-name">{biome.name}</span>
+                {isPainting && <span className="badge badge--paint">ativo</span>}
+                {biome.auto && !isPainting && (
+                  <span className="badge" title="Sugerido pelo relevo e pelo clima">
+                    auto
+                  </span>
+                )}
+                <span className="muted small row-side">
+                  {active === 'todos' ? (owner?.name ?? '--') : stats ? percent(km2, whole) : '--'}
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
 /* ---------------------------------------------------------------- a ficha */
 
-function DetailPanel(props: SidebarProps & { selected: Territory | BiomeArea | Poi }) {
+type DetailProps = SidebarProps & { nav: Nav; onBack: () => void }
+
+function DetailPanel(props: SidebarProps & { selected: Territory | BiomeArea | Poi; nav: Nav }) {
   const { selected } = props
-  const back = () => props.onSelect(null)
+  const back = props.nav.back
 
   if ('kind' in selected) return <TerritoryDetail {...props} t={selected} onBack={back} />
   if ('type' in selected && selected.type in BIOMES) {
@@ -905,7 +1138,7 @@ function NewButton({
   )
 }
 
-function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => void }) {
+function TerritoryDetail(props: DetailProps & { t: Territory }) {
   const { t } = props
   const stats = props.territoryStats.get(t.slot)
   const whole = props.phaseTotals.km2[TERRITORY_PHASE[t.kind]]
@@ -915,7 +1148,7 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
     <aside className="panel">
       <DetailHead
         onBack={props.onBack}
-        backLabel={label.many}
+        backLabel={props.nav.backTo ?? label.many}
         action={
           <div className="detail-actions">
             {props.editing && (
@@ -979,7 +1212,7 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
         {stats && (
           <p className="muted small">
             {formatKm2(stats.km2)} · {percent(stats.km2, whole)} do{' '}
-            {t.kind === 'country' ? 'solo' : t.kind === 'sea' ? 'mar' : 'gas'}
+            {t.kind === 'country' ? 'solo' : t.kind === 'sea' ? 'água' : 'gas'}
           </p>
         )}
       </DetailHead>
@@ -1009,6 +1242,8 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
           onChange={(v) => props.onUpdateTerritory(t.slot, { descricao: v })}
         />
 
+        {t.kind === 'country' && <CountryBiomes {...props} slot={t.slot} />}
+        {t.kind !== 'zone' && <TerritoryWaters {...props} t={t} />}
         <TerritoryPois {...props} slot={t.slot} />
 
         {props.editing && (
@@ -1028,7 +1263,7 @@ function TerritoryDetail(props: SidebarProps & { t: Territory; onBack: () => voi
   )
 }
 
-function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void }) {
+function BiomeDetail(props: DetailProps & { b: BiomeArea }) {
   const { b } = props
   const stats = props.biomeStats.get(b.slot)
 
@@ -1036,7 +1271,7 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
     <aside className="panel">
       <DetailHead
         onBack={props.onBack}
-        backLabel="Biomas"
+        backLabel={props.nav.backTo ?? 'Biomas'}
         action={
           props.editing && (
             <NewButton
@@ -1058,10 +1293,14 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
               value={b.type}
               onChange={(e) => props.onUpdateBiome(b.slot, { type: e.target.value as BiomeType })}
             >
-              {BIOME_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {BIOMES[t].label}
-                </option>
+              {BIOMES_BY_GROUP.map((group) => (
+                <optgroup key={group.id} label={group.label}>
+                  {group.types.map((t) => (
+                    <option key={t} value={t}>
+                      {BIOMES[t].label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           ) : (
@@ -1078,6 +1317,13 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
             {formatKm2(stats.km2)} · {percent(stats.km2, props.phaseTotals.km2.solid)} do solo
           </p>
         )}
+        <p className="muted small">{BIOMES[b.type].hint}</p>
+        {b.auto && (
+          <p className="small biome-auto-note">
+            Automatico: sugerido pelo relevo e pelo clima. Aplicar de novo a sugestao troca
+            este bioma; mexer na ficha o torna seu.
+          </p>
+        )}
       </DetailHead>
 
       <div className="panel-body">
@@ -1088,6 +1334,7 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
           multiline
           onChange={(v) => props.onUpdateBiome(b.slot, { descricao: v })}
         />
+        <BiomeCountries {...props} b={b} />
         {props.editing && (
           <button
             className="danger"
@@ -1105,7 +1352,7 @@ function BiomeDetail(props: SidebarProps & { b: BiomeArea; onBack: () => void })
   )
 }
 
-function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
+function PoiDetail(props: DetailProps & { poi: Poi }) {
   const { poi } = props
   const ownerSlot = props.poiOwners.get(poi.id) ?? 0
   const owner = props.world.territories.find((t) => t.slot === ownerSlot)
@@ -1114,7 +1361,7 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
     <aside className="panel">
       <DetailHead
         onBack={props.onBack}
-        backLabel="Pontos"
+        backLabel={props.nav.backTo ?? 'Pontos'}
         action={
           props.editing && (
             <NewButton
@@ -1158,7 +1405,7 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
           {owner ? (
             <button
               className="row row--inline"
-              onClick={() => props.onSelect({ kind: 'territory', slot: owner.slot })}
+              onClick={() => props.nav.go({ kind: 'territory', slot: owner.slot })}
             >
               <span className="dot" style={{ background: owner.color }} />
               <span className="row-name">{owner.name}</span>
@@ -1171,6 +1418,15 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
             </p>
           )}
         </div>
+
+        {props.placeClimate && (
+          <div className="field">
+            <label>Clima</label>
+            <p className="small poi-climate">
+              {props.placeClimate(poi.x, poi.y) ?? 'Calculando o clima...'}
+            </p>
+          </div>
+        )}
 
         <Field
           editing={props.editing}
@@ -1189,12 +1445,222 @@ function PoiDetail(props: SidebarProps & { poi: Poi; onBack: () => void }) {
   )
 }
 
+/* --------------------------------------------- o que o pais tem dentro */
+
+/** Linha de ficha que leva a outra ficha (o bioma do pais, o pais do bioma). */
+function LinkRow(props: {
+  color: string
+  name: string
+  side: string
+  title?: string
+  onClick: () => void
+}) {
+  return (
+    <li>
+      <button className="row" title={props.title} onClick={props.onClick}>
+        <span className="dot" style={{ background: props.color }} />
+        <span className="row-name">{props.name}</span>
+        <span className="muted small">{props.side}</span>
+      </button>
+    </li>
+  )
+}
+
+/** Quantas linhas a ficha mostra antes do "ver todos". */
+const SHORT_LIST = 10
+
+/**
+ * Os biomas do pais, lidos da pintura: a mistura por tipo numa barra e as
+ * areas, da maior para a menor. Clicar leva a ficha da area (e voltar, de
+ * volta ao pais).
+ */
+function CountryBiomes(props: DetailProps & { slot: number }) {
+  const [all, setAll] = useState(false)
+  const overlap = props.biomeOverlap()
+  const rows: { b: BiomeArea; km2: number }[] = []
+  for (const b of props.world.biomes) {
+    const km2 = overlap.get(b.slot)?.get(props.slot)
+    if (km2) rows.push({ b, km2 })
+  }
+  rows.sort((a, c) => c.km2 - a.km2)
+  const land = props.territoryStats.get(props.slot)?.km2 ?? 0
+  const byType = new Map<BiomeType, number>()
+  for (const r of rows) byType.set(r.b.type, (byType.get(r.b.type) ?? 0) + r.km2)
+  const mix = [...byType].sort((a, c) => c[1] - a[1])
+  const covered = rows.reduce((sum, r) => sum + r.km2, 0)
+  const shown = all ? rows : rows.slice(0, SHORT_LIST)
+
+  return (
+    <section>
+      <h3 className="section-title">
+        Biomas <span className="badge">{rows.length}</span>
+      </h3>
+      {rows.length === 0 ? (
+        <p className="muted small">
+          Nenhum bioma pintado aqui ainda
+          {props.editing ? ': pinte um na aba Biomas, ou aplique a sugestão do Relevo.' : '.'}
+        </p>
+      ) : (
+        <>
+          <div className="mix-bar" role="img" aria-label="Mistura de biomas do país">
+            {mix.map(([type, km2]) => (
+              <span
+                key={type}
+                style={{ background: BIOMES[type].color, flexGrow: km2 }}
+                title={BIOMES[type].label + ' · ' + percent(km2, land)}
+              />
+            ))}
+            {land > covered && (
+              <span
+                className="mix-bar-rest"
+                style={{ flexGrow: land - covered }}
+                title={'Sem bioma · ' + percent(land - covered, land)}
+              />
+            )}
+          </div>
+          <p className="mix-legend small">
+            {mix
+              .filter(([, km2]) => km2 / land >= 0.03)
+              .map(([type, km2]) => (
+                <span key={type}>
+                  <span className="dot" style={{ background: BIOMES[type].color }} />
+                  {BIOMES[type].label} {percent(km2, land)}
+                </span>
+              ))}
+          </p>
+          <ul className="list">
+            {shown.map(({ b, km2 }) => (
+              <LinkRow
+                key={b.slot}
+                color={BIOMES[b.type].color}
+                name={b.name}
+                side={percent(km2, land)}
+                title={BIOMES[b.type].label + ' · ' + formatKm2(km2) + ' neste país'}
+                onClick={() => props.nav.go({ kind: 'biome', slot: b.slot })}
+              />
+            ))}
+          </ul>
+          {rows.length > SHORT_LIST && (
+            <button className="chip" onClick={() => setAll(!all)}>
+              {all ? 'Mostrar menos' : 'Ver todos os ' + rows.length}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+/**
+ * Em que paises a area de bioma cai, e quanto dela em cada um. Uma area
+ * automatica fica num pais so (a sugestao corta na fronteira); a pintada a
+ * mao pode atravessar varios.
+ */
+function BiomeCountries(props: DetailProps & { b: BiomeArea }) {
+  const inner = props.biomeOverlap().get(props.b.slot)
+  const total = props.biomeStats.get(props.b.slot)?.km2 ?? 0
+  const rows = props.world.territories
+    .filter((t) => t.kind === 'country' && inner?.get(t.slot))
+    .map((t) => ({ t, km2: inner!.get(t.slot)! }))
+    .sort((a, c) => c.km2 - a.km2)
+  const outside = total - rows.reduce((sum, r) => sum + r.km2, 0)
+  if (total === 0) return null
+
+  return (
+    <section>
+      <h3 className="section-title">
+        {rows.length === 1 ? 'País' : 'Países'} <span className="badge">{rows.length}</span>
+      </h3>
+      {rows.length === 0 && <p className="muted small">Fora de qualquer país.</p>}
+      <ul className="list">
+        {rows.map(({ t, km2 }) => (
+          <LinkRow
+            key={t.slot}
+            color={t.color}
+            name={t.name}
+            side={rows.length > 1 || outside / total > 0.001 ? percent(km2, total) : formatKm2(km2)}
+            title={formatKm2(km2) + ' deste bioma'}
+            onClick={() => props.nav.go({ kind: 'territory', slot: t.slot })}
+          />
+        ))}
+      </ul>
+      {rows.length > 0 && outside / total > 0.001 && (
+        <p className="muted small">{percent(outside, total)} fora de qualquer país.</p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * As aguas que encostam no territorio, lidas da pintura: para um pais, quem
+ * banha a costa dele; para uma agua, os paises das margens e as outras aguas
+ * com que ela se liga.
+ */
+function TerritoryWaters(props: DetailProps & { t: Territory }) {
+  const { t } = props
+  const near = props.territoryNeighbors.get(t.slot)
+  const byName = (a: Territory, c: Territory) => a.name.localeCompare(c.name, 'pt-BR')
+  const touching = props.world.territories.filter((o) => near?.has(o.slot))
+  const countries = touching.filter((o) => o.kind === 'country').sort(byName)
+  const waters = touching.filter((o) => o.kind === 'sea').sort(byName)
+  const waterLabel = (w: Territory) => (w.hydro ? HYDRO_INFO[w.hydro].label : 'Água')
+  const go = (o: Territory) => props.nav.go({ kind: 'territory', slot: o.slot })
+
+  if (t.kind === 'country') {
+    if (waters.length === 0) return null
+    return (
+      <section>
+        <h3 className="section-title">
+          Banhado por <span className="badge">{waters.length}</span>
+        </h3>
+        <ul className="list">
+          {waters.map((w) => (
+            <LinkRow key={w.slot} color={w.color} name={w.name} side={waterLabel(w)} onClick={() => go(w)} />
+          ))}
+        </ul>
+      </section>
+    )
+  }
+
+  const inland = t.hydro ? HYDRO_INFO[t.hydro].group !== 'salgadas' : false
+  return (
+    <>
+      <section>
+        <h3 className="section-title">
+          {inland ? 'Países às margens' : 'Países banhados'}{' '}
+          <span className="badge">{countries.length}</span>
+        </h3>
+        {countries.length === 0 && (
+          <p className="muted small">Nenhum país encosta nesta água.</p>
+        )}
+        <ul className="list">
+          {countries.map((c) => (
+            <LinkRow key={c.slot} color={c.color} name={c.name} side="" onClick={() => go(c)} />
+          ))}
+        </ul>
+      </section>
+      {waters.length > 0 && (
+        <section>
+          <h3 className="section-title">
+            Liga-se a <span className="badge">{waters.length}</span>
+          </h3>
+          <ul className="list">
+            {waters.map((w) => (
+              <LinkRow key={w.slot} color={w.color} name={w.name} side={waterLabel(w)} onClick={() => go(w)} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )
+}
+
 /**
  * Pontos que caem dentro do territorio, lidos da pintura. A capital nao e um
  * campo de texto: e o ponto do tipo capital que estiver dentro das fronteiras,
  * e por isso o pais pode ter varias sem nenhum arranjo especial.
  */
-function TerritoryPois(props: SidebarProps & { slot: number }) {
+function TerritoryPois(props: DetailProps & { slot: number }) {
   const inside = props.world.pois.filter((poi) => props.poiOwners.get(poi.id) === props.slot)
   const capitais = inside.filter((poi) => poi.type === 'capital')
 
@@ -1224,10 +1690,7 @@ function TerritoryPois(props: SidebarProps & { slot: number }) {
           <li key={poi.id}>
             <button
               className="row"
-              onClick={() => {
-                props.onSelect({ kind: 'poi', id: poi.id })
-                props.onFocus(poi.x, poi.y)
-              }}
+              onClick={() => props.nav.go({ kind: 'poi', id: poi.id })}
             >
               <span className="dot" style={{ background: POI_TYPES[poi.type].color }} />
               <span className="row-name">{poi.name}</span>

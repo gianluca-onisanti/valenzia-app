@@ -112,10 +112,10 @@ export function gestureOf(tool: Tool, cutMode: CutMode): 'area' | 'stroke' | nul
 }
 
 /**
- * O que o Cortar solta: os biomas, com um bioma armado; senao os territorios
- * (paises, mares, zonas). O terreno nao se corta -- todo pixel e de algum
- * material.
+ * O que o Cortar solta: os biomas, com um bioma armado; as marcas de relevo,
+ * no modo Relevo; senao os territorios (paises, mares, zonas). O terreno nao
+ * se corta -- todo pixel e de algum material.
  */
-export function cutLayer(paintLayer: PaintLayer): 'territory' | 'biome' {
-  return paintLayer === 'biome' ? 'biome' : 'territory'
+export function cutLayer(paintLayer: PaintLayer): 'territory' | 'biome' | 'relief' {
+  return paintLayer === 'biome' || paintLayer === 'relief' ? paintLayer : 'territory'
 }

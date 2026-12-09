@@ -145,6 +145,11 @@ export function labelAnchors(
 
 /* ------------------------------------------------------------ diagramacao */
 
+/** Fonte dos nomes de pais e de mar (italico): a mesma na medida e no desenho. */
+export function labelFont(size: number, sea: boolean): string {
+  return (sea ? 'italic 600 ' : '600 ') + size.toFixed(1) + 'px Inter, Segoe UI, sans-serif'
+}
+
 /** Menor e maior letra de nome de pais, em pixels de tela. */
 export const LABEL_MIN = 10
 export const LABEL_MAX = 18

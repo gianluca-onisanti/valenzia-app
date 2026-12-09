@@ -16,7 +16,7 @@ interface ToolDockProps {
   cutMode: CutMode
   onCutMode: (mode: CutMode) => void
   /** O que o corte solta: territorios ou biomas. */
-  cutTarget: 'territory' | 'biome'
+  cutTarget: 'territory' | 'biome' | 'relief'
 }
 
 /** Ferramentas que pintam area: e nelas que a protecao faz diferenca. */
@@ -135,12 +135,16 @@ export function ToolDock({
           aria-label="Como cortar"
           title={
             'Corta ' +
-            (cutTarget === 'biome' ? 'biomas' : 'territorios (paises, mares, zonas)') +
+            (cutTarget === 'biome'
+              ? 'biomas'
+              : cutTarget === 'relief'
+                ? 'marcas de relevo (voltam a automatico)'
+                : 'territorios (paises, aguas, zonas)') +
             ': o que for cortado vira area livre'
           }
         >
           <span className="small muted dock-cut-label">
-            Cortar {cutTarget === 'biome' ? 'biomas' : 'territorios'}
+            Cortar {cutTarget === 'biome' ? 'biomas' : cutTarget === 'relief' ? 'relevo' : 'territorios'}
           </span>
           <button
             role="radio"

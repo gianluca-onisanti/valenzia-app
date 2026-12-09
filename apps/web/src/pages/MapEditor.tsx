@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import {
+  BIOME_TYPES as SUGGESTED_TYPES,
+  DEFAULT_RELIEF,
+  ELEVATION_OFFSET,
   PHASE_BIT,
+  RELIEF_BY_CODE,
+  RELIEF_INFO,
   TERRITORY_PHASE,
   pixelAreaByRow,
   type BodyMeta,
   type Phase,
+  type ReliefSettings,
 } from '@valenzia/shared'
 import { MapView, type MapViewHandle, type SlotStats } from '../components/MapView'
 import { Sidebar } from '../components/Sidebar'
@@ -25,6 +31,19 @@ import { GlobeView, type GlobeLines } from '../components/GlobeView'
 import { borderStroke, drawScene, hasBorder } from '../lib/vectorPaint'
 import { BodySettingsDialog } from '../components/BodySettingsDialog'
 import { ReprojectDialog } from '../components/ReprojectDialog'
+import { ReliefPanel } from '../components/ReliefPanel'
+import {
+  createReliefCanvas,
+  paintProgressive,
+  reliefOverlay,
+  type ReliefCanvas,
+  type ReliefSources,
+  type ReliefView,
+} from '../lib/reliefPaint'
+import { ClimateGrid, describeClimate, describePlace } from '../lib/climate'
+import { createReliefRunner, type ReliefRequest } from '../lib/reliefWorker'
+import { GROUND_LAND, GROUND_WATER } from '../lib/relief'
+import { applySuggestion } from '../lib/applyBiomes'
 import { useBody, type LoadedBody } from '../hooks/useBody'
 import { BIOMES, COUNTRY_COLORS, SEA_COLORS, ZONE_COLORS } from '../lib/biomes'
 import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
@@ -38,6 +57,7 @@ import {
   measurePhases,
   measureSlots,
   slotNeighbors,
+  slotOverlap,
   paintComposite,
   reconcileTerrain,
   rectOf,
@@ -97,6 +117,15 @@ import type {
 
 /** Teto de memoria do desfazer; um balde grande sozinho ja pesa megabytes. */
 const HISTORY_BUDGET = 120 * 1024 * 1024
+
+/** Semente nova para o gerador de relevo. */
+const randomSeed = () => Math.floor(Math.random() * 2 ** 31)
+
+/** A classe de relevo de um codigo de marca (0 e os desconhecidos: null). */
+function reliefInfoOf(code: number) {
+  const id = RELIEF_BY_CODE.get(code)
+  return id ? RELIEF_INFO[id] : null
+}
 /** Fiapo e chao sem dono colado num territorio com ate tantos pixels. */
 const SLIVER_MAX = 64
 /** Teto da textura do globo, em pixels (~64 MB de RGBA). */
@@ -148,7 +177,7 @@ export function MapEditorPage() {
 
 const NEW_NAME: Record<TerritoryKind, string> = {
   country: 'Novo pais',
-  sea: 'Novo mar',
+  sea: 'Nova água',
   zone: 'Nova zona',
 }
 
@@ -172,7 +201,16 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
 
   // As camadas sao grandes demais para viverem no estado do React: ficam em
   // refs e sao alteradas no lugar; o que dispara redesenho e o retangulo sujo.
-  const layers = useRef({ territory: body.territory, biome: body.biome }).current
+  const layers = useRef({ territory: body.territory, biome: body.biome, relief: body.relief }).current
+  /** A altitude gerada (null ate a primeira geracao). Trocada inteira a cada geracao. */
+  const elevationRef = useRef<Uint16Array | null>(body.elevation)
+  /** A sombra das encostas da altitude atual (vem pronta do worker). */
+  const shadeRef = useRef<Uint8Array | null>(null)
+  /**
+   * A altitude gerada nesta sessao e ainda nao salva, ja em PNG (o worker
+   * codifica). A que veio do servidor nao precisa ir de volta.
+   */
+  const elevationPng = useRef<Promise<Blob | null> | null>(null)
 
   const [meta, setMeta] = useState<BodyMeta>(body.doc)
   const [rawWorld, setWorld] = useState<World>(() => ({
@@ -181,6 +219,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     territories: body.doc.territories,
     biomes: body.doc.biomes,
     pois: body.doc.pois,
+    relief: body.doc.relief ?? null,
   }))
   /**
    * Todo mar tem a cor da agua (ver seaColor.ts), inclusive os gravados com
@@ -222,13 +261,35 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   useEffect(() => {
     if (!editing) setPlacingPoi(null)
   }, [editing])
+  /**
+   * O modo Relevo: marcar o que cada regiao e (cordilheira, planalto, fossa...)
+   * e gerar altitude, clima e a sugestao de biomas. So editando.
+   */
+  const [reliefMode, setReliefMode] = useState(false)
+  const [reliefView, setReliefView] = useState<ReliefView>('marcas')
+  /** As marcas ou o terreno mudaram depois da ultima geracao. */
+  const [reliefStale, setReliefStale] = useState(false)
+  const [reliefProgress, setReliefProgress] = useState<string | null>(null)
+  const [climate, setClimate] = useState<ClimateGrid | null>(null)
+  const [suggestion, setSuggestion] = useState<{
+    pixels: Uint8Array
+    areas: number
+    types: number
+  } | null>(null)
+  /** Sobe quando a altitude, o clima ou a sugestao mudam: o desenho e refeito. */
+  const [reliefVersion, setReliefVersion] = useState(0)
+  /** Ferramenta e tinta de antes de entrar no modo, para voltar a elas. */
+  const beforeRelief = useRef<{ paint: { layer: PaintLayer; slot: number }; tool: Tool } | null>(null)
+  const reliefCanvas = useRef<ReliefCanvas | null>(null)
+  const reliefRunner = useMemo(() => createReliefRunner(), [])
+  useEffect(() => () => reliefRunner.dispose(), [reliefRunner])
   /** Apagar e alvo de pintura: o laco e o balde e que dizem onde. */
   const [erasing, setErasing] = useState(false)
   const [activePaint, setActivePaint] = useState<{ layer: PaintLayer; slot: number }>({
     layer: 'territory',
     slot: 0,
   })
-  const [view, setView] = useState<ViewOptions>({ mode: 'politica', showBorders: true })
+  const [view, setView] = useState<ViewOptions>({ mode: 'biomas', showBorders: true })
   const [showLabels, setShowLabels] = useState(true)
   const [showGuides, setShowGuides] = useState(false)
   const [showPois, setShowPois] = useState(true)
@@ -283,6 +344,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const history = useRef<{ journal: Journal; layer: PaintLayer }[][]>([])
   /** Mares criados sozinhos em cada passo: desfazer o passo os tira do mundo. */
   const createdBy = useRef(new WeakMap<object, number[]>())
+  /** Passos que tambem mudaram a lista do mundo (aplicar biomas): como voltar. */
+  const worldUndo = useRef(new WeakMap<object, (w: World) => World>())
   const statsTimer = useRef<number | null>(null)
   const draftTimer = useRef<number | null>(null)
 
@@ -300,7 +363,13 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
 
   const layerOf = useCallback(
     (which: PaintLayer) =>
-      which === 'territory' ? layers.territory : which === 'biome' ? layers.biome : base.terrain,
+      which === 'territory'
+        ? layers.territory
+        : which === 'biome'
+          ? layers.biome
+          : which === 'relief'
+            ? layers.relief
+            : base.terrain,
     [layers, base],
   )
 
@@ -355,6 +424,11 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             base.terrain.set(await decodeLayer(draft.terrain, base.width, base.height))
             layers.territory.set(await decodeLayer(draft.territory, base.width, base.height))
             layers.biome.set(await decodeLayer(draft.biome, base.width, base.height))
+            if (draft.relief) layers.relief.set(await decodeLayer(draft.relief, base.width, base.height))
+            if (draft.elevation) {
+              elevationRef.current = await decodeLayer(draft.elevation, base.width, base.height)
+              elevationPng.current = Promise.resolve(draft.elevation)
+            }
             const restored = normalizeWorld(draft.world, world.materials)
             syncPhases(base, restored.materials)
             setWorld(restored)
@@ -570,7 +644,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         dirty.biome = null
       } else {
         for (const p of parts) {
-          if (p.layer === 'terrain') continue
+          if (p.layer === 'terrain' || p.layer === 'relief') continue
           const t = dirty[p.layer]
           if (!t) continue
           p.journal.touched(layerOf(p.layer), t.slots)
@@ -606,6 +680,22 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     // identidade que o React pudesse observar sozinho.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [world.pois, layerVersion, base.width, base.height])
+
+  /**
+   * Quanto de cada bioma cai em cada pais (km2), lido da pintura como o dono
+   * de um ponto. So e medido quando a ficha ou a lista pede, uma vez por
+   * remedicao.
+   */
+  const overlapCache = useRef<{ version: number; data: Map<number, Map<number, number>> } | null>(null)
+  const biomeOverlap = useCallback(() => {
+    if (overlapCache.current?.version !== layerVersion) {
+      overlapCache.current = {
+        version: layerVersion,
+        data: slotOverlap(layers.biome, layers.territory, base.width, base.height, rowArea),
+      }
+    }
+    return overlapCache.current.data
+  }, [layerVersion, layers, base, rowArea])
 
   const palette: Palette = useMemo(() => {
     const maxT = world.territories.reduce((m, t) => Math.max(m, t.slot), 0)
@@ -676,16 +766,21 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     (nextWorld: World) => {
       if (draftTimer.current) clearTimeout(draftTimer.current)
       draftTimer.current = window.setTimeout(async () => {
-        const [terrain, territory, biome] = await Promise.all([
+        const withRelief = nextWorld.relief != null
+        const [terrain, territory, biome, relief] = await Promise.all([
           encodeLayer(base.terrain, base.width, base.height),
           encodeLayer(layers.territory, base.width, base.height),
           encodeLayer(layers.biome, base.width, base.height),
+          withRelief ? encodeLayer(layers.relief, base.width, base.height) : null,
         ])
+        const elevationBlob = withRelief ? await elevationPng.current : null
         await saveDraft(meta.id, {
           world: nextWorld,
           terrain,
           territory,
           biome,
+          relief,
+          elevation: elevationBlob,
           baseRevision: meta.revision,
         })
         // O atlas mostra a edicao em andamento, antes do Salvar.
@@ -738,6 +833,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       setDirty(true)
       const terrain = parts.some((p) => p.layer === 'terrain' && p.journal.size > 0)
       if (terrain) setTerrainVersion((v) => v + 1)
+      // Marca nova (ou costa nova): a altitude gerada ficou para tras.
+      if (parts.some((p) => p.layer === 'relief') || (terrain && elevationRef.current)) setReliefStale(true)
       scheduleStats(parts)
       scheduleDraft(world)
     },
@@ -754,10 +851,21 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       area = unionRect(area, parte.journal.area(base.width, base.height))
     }
     const terreno = step.some((p) => p.layer === 'terrain')
+    if (step.some((p) => p.layer === 'relief')) {
+      // As marcas so aparecem na sobreposicao do modo Relevo.
+      setReliefStale(true)
+      setReliefVersion((v) => v + 1)
+    }
     mapRef.current?.repaint(area, terreno)
     setHistoryDepth(history.current.length)
     setDirty(true)
     if (terreno) setTerrainVersion((v) => v + 1)
+    const revertWorld = worldUndo.current.get(step)
+    if (revertWorld) {
+      updateWorld(revertWorld)
+      setSelection(null)
+      setPaletteVersion((v) => v + 1)
+    }
     // Os mares que a hidrografia criou neste passo saem junto com a pintura.
     const created = createdBy.current.get(step)
     if (created) {
@@ -931,7 +1039,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         if (t.autoHydro !== false && t.hydro !== g.hydro) next = { ...next, hydro: g.hydro }
         if (t.autoName === true && next.hydro) {
           let name = next.name
-          // Ainda "Novo mar": ganha o primeiro nome; depois, so troca o prefixo.
+          // Ainda "Nova água": ganha o primeiro nome; depois, so troca o prefixo.
           if (!t.hydro) name = inventName(next.hydro, taken)
           else if (next.hydro !== t.hydro) name = renameForType(name, next.hydro) ?? name
           if (name !== next.name) {
@@ -1002,7 +1110,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     (slot: number, patch: Partial<BiomeArea>) => {
       updateWorld((w) => ({
         ...w,
-        biomes: w.biomes.map((b) => (b.slot === slot ? { ...b, ...patch } : b)),
+        // Mexeu na ficha: o bioma passa a ser seu (reaplicar nao o troca mais).
+        biomes: w.biomes.map((b) => (b.slot === slot ? { ...b, ...patch, auto: false } : b)),
       }))
       if (patch.type) setPaletteVersion((v) => v + 1)
     },
@@ -1254,6 +1363,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         const territories = hydro?.territories ?? world.territories
         if (hydro) recomputeStats(true)
         const [terrain, territory, biome] = await encodeAll()
+        const withRelief = world.relief != null
+        const relief = withRelief ? await encodeLayer(layers.relief, base.width, base.height) : null
+        const elevationBlob = withRelief ? await elevationPng.current : null
         const thumbnail = await makeThumbnail(world.materials)
         // Sobrescrever de proposito: pergunta a revisao atual e manda ela.
         const expectedRevision = overwrite
@@ -1268,8 +1380,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             territories,
             biomes: world.biomes,
             pois: world.pois,
+            ...(withRelief ? { relief: world.relief } : {}),
           },
-          { terrain, territory, biome, thumbnail },
+          { terrain, territory, biome, thumbnail, relief, elevation: elevationBlob },
         )
         // Um rascunho agendado antes do Salvar nao pode ser gravado depois
         // dele: voltaria na proxima abertura como pendencia velha.
@@ -1280,6 +1393,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         setMeta(saved)
         setDirty(false)
         setConflict(false)
+        // A altitude foi junto: a proxima gravacao so a manda de novo se mudar.
+        if (elevationBlob) elevationPng.current = null
         await clearDraft(meta.id)
         const n = hydro?.created ?? 0
         setStatus(n ? 'Salvo · ' + (n === 1 ? '1 água catalogada' : n + ' águas catalogadas') : 'Salvo')
@@ -1294,7 +1409,18 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         setBusy(false)
       }
     },
-    [encodeAll, meta.id, meta.revision, world, makeThumbnail, hydroAuto, runHydro, recomputeStats],
+    [
+      encodeAll,
+      meta.id,
+      meta.revision,
+      world,
+      makeThumbnail,
+      hydroAuto,
+      runHydro,
+      recomputeStats,
+      layers,
+      base,
+    ],
   )
 
   const exportAll = useCallback(async () => {
@@ -1331,6 +1457,235 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     [world.materials, touch],
   )
 
+  /* -------------------------------------------------------------- relevo */
+  const reliefSettings: ReliefSettings = useMemo(
+    () => world.relief ?? { ...DEFAULT_RELIEF, seed: 1 },
+    [world.relief],
+  )
+
+  const exitRelief = useCallback(() => {
+    setReliefMode(false)
+    setErasing(false)
+    const before = beforeRelief.current
+    beforeRelief.current = null
+    setActivePaint(before?.paint ?? { layer: 'territory', slot: 0 })
+    if (before) setTool(before.tool)
+  }, [])
+
+  /**
+   * Roda o gerador no worker. Com `reuse`, a altitude que ja existe fica e so
+   * o clima e a sugestao sao refeitos (o clima nao e guardado). Devolve os
+   * segundos que levou, ou null se nao terminou (outro pedido passou na frente).
+   */
+  const runRelief = useCallback(
+    async (settings: ReliefSettings, reuse: boolean): Promise<number | null> => {
+      const W = base.width
+      const H = base.height
+      const ground = new Uint8Array(W * H)
+      const terrain = base.terrain
+      const bits = base.phaseBit
+      for (let i = 0; i < ground.length; i++) {
+        const bit = bits[terrain[i]]
+        ground[i] = bit === PHASE_BIT.solid ? GROUND_LAND : bit === PHASE_BIT.liquid ? GROUND_WATER : 0
+      }
+      const elevation = reuse ? elevationRef.current : null
+      const req: ReliefRequest = {
+        width: W,
+        height: H,
+        radiusKm: meta.radiusKm,
+        axialTilt: meta.axialTilt,
+        retrograde: meta.retrograde,
+        ground,
+        marks: layers.relief.slice(),
+        territory: layers.territory.slice(),
+        settings,
+        ...(elevation ? { elevation: elevation.slice() } : {}),
+      }
+      setReliefProgress(reuse ? 'Calculando o clima' : 'Comecando')
+      const started = performance.now()
+      const result = await reliefRunner.run(req, setReliefProgress)
+      setReliefProgress(null)
+      if (!result) return null
+      elevationRef.current = result.elevation
+      shadeRef.current = result.shade
+      // O PNG da altitude (para o rascunho e o Salvar) sai do worker depois.
+      if (!reuse) elevationPng.current = reliefRunner.encode(result.elevation.slice(), W, H)
+      setClimate(new ClimateGrid(result.climate, result.elevation))
+      setSuggestion({ pixels: result.suggestion, ...result.regions })
+      setReliefVersion((v) => v + 1)
+      const secs = (performance.now() - started) / 1000
+      console.info('[relevo]', result.timings, secs.toFixed(2) + ' s')
+      return secs
+    },
+    [base, meta.radiusKm, meta.axialTilt, meta.retrograde, layers, reliefRunner],
+  )
+
+  const generateRelief = useCallback(
+    async (reseed: boolean) => {
+      const settings = reseed ? { ...reliefSettings, seed: randomSeed() } : reliefSettings
+      const secs = await runRelief(settings, false)
+      if (secs === null) return
+      setReliefStale(false)
+      setReliefView((v) => (v === 'marcas' ? 'altitude' : v))
+      // Grava as configuracoes e marca o mapa como alterado (a altitude e nova).
+      updateWorld((w) => ({ ...w, relief: settings }))
+      setStatus('Relevo gerado em ' + secs.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s')
+    },
+    [reliefSettings, runRelief, updateWorld],
+  )
+
+  const toggleRelief = useCallback(() => {
+    if (!editing) return
+    if (reliefMode) {
+      exitRelief()
+      return
+    }
+    beforeRelief.current = { paint: activePaint, tool }
+    // As configuracoes nascem aqui, sem marcar o mapa como alterado: so a
+    // primeira marca (ou geracao) e que muda alguma coisa.
+    const settings = world.relief ?? { ...DEFAULT_RELIEF, seed: randomSeed() }
+    if (!world.relief) setWorld((w) => (w.relief ? w : { ...w, relief: settings }))
+    setReliefMode(true)
+    setActivePaint({ layer: 'relief', slot: 0 })
+    setErasing(false)
+    setSelection(null)
+    setPlacingPoi(null)
+    if (elevationRef.current && !climate && reliefProgress === null) void runRelief(settings, true)
+  }, [editing, reliefMode, exitRelief, activePaint, tool, world.relief, climate, reliefProgress, runRelief])
+
+  useEffect(() => {
+    if (!editing && reliefMode) exitRelief()
+  }, [editing, reliefMode, exitRelief])
+
+  const armRelief = useCallback((code: number) => {
+    setActivePaint({ layer: 'relief', slot: code })
+    setErasing(false)
+    if (code) {
+      setTool((t) => (t === 'move' || t === 'select' || t === 'cut' ? 'lasso' : t))
+      setReliefView('marcas')
+    }
+  }, [])
+
+  const updateReliefSettings = useCallback(
+    (patch: Partial<ReliefSettings>) => {
+      updateWorld((w) => ({ ...w, relief: { ...(w.relief ?? reliefSettings), ...patch } }))
+      if (elevationRef.current) setReliefStale(true)
+    },
+    [updateWorld, reliefSettings],
+  )
+
+  /** Aplicar a sugestao: um passo so no desfazer, com a lista de biomas junto. */
+  const applyBiomes = useCallback(() => {
+    if (!suggestion) return
+    const before = world.biomes
+    const result = applySuggestion(
+      layers.biome,
+      suggestion.pixels,
+      base.width,
+      base.height,
+      before,
+      newId,
+      Math.random,
+      layers.territory,
+    )
+    setWorld((w) => ({ ...w, biomes: result.biomes }))
+    touch({ ...world, biomes: result.biomes })
+    const part = { journal: result.journal, layer: 'biome' as PaintLayer }
+    pushHistory([part])
+    const step = history.current[history.current.length - 1]
+    if (step && step.includes(part)) {
+      const added = new Set(result.added.map((b) => b.slot))
+      const removed = result.removed
+      worldUndo.current.set(step, (w) => ({
+        ...w,
+        biomes: [...w.biomes.filter((b) => !added.has(b.slot)), ...removed],
+      }))
+    }
+    setSelection(null)
+    setPaletteVersion((v) => v + 1)
+    mapRef.current?.repaint(null, false)
+    scheduleStats()
+    setView((v) => (v.mode === 'politica' ? { ...v, mode: 'mista' } : v))
+    setStatus(
+      result.added.length +
+        ' areas de bioma aplicadas' +
+        (result.removed.length ? ' (' + result.removed.length + ' automaticas de antes sairam)' : ''),
+    )
+  }, [suggestion, world, layers, base, touch, pushHistory, scheduleStats])
+
+  // O desenho do modo por cima do mapa. Refeito inteiro ao trocar de vista ou
+  // de dados; a pincelada repinta so o pedaco dela (MapView chama paint).
+  const kmPerPixel = (Math.PI * meta.radiusKm) / base.height
+  const reliefSources = useRef<ReliefSources | null>(null)
+  reliefSources.current = {
+    base,
+    relief: layers.relief,
+    elevation: elevationRef.current,
+    climate,
+    suggestion: suggestion?.pixels ?? null,
+    shade: shadeRef.current,
+  }
+  /** O que vai por cima do mapa: a vista do modo Relevo, ou so a sombra do relevo. */
+  const hasElevation = elevationRef.current !== null
+  const overlayView: ReliefView | null = reliefMode
+    ? reliefView
+    : view.reliefShade && hasElevation && !globe
+      ? 'sombra'
+      : null
+  const overlay = useMemo(() => {
+    if (!overlayView) return null
+    if (!reliefCanvas.current) reliefCanvas.current = createReliefCanvas(base.width, base.height)
+    const target = reliefCanvas.current
+    if (!target) return null
+    return reliefOverlay(target, () => reliefSources.current!, overlayView, kmPerPixel)
+    // reliefVersion entra de proposito: os dados mudam no lugar (refs).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayView, reliefVersion, kmPerPixel, base, climate, suggestion])
+  // Vista nova ou dados novos: o desenho inteiro e refeito em faixas.
+  useEffect(() => {
+    const target = reliefCanvas.current
+    if (!overlay || !target || !overlayView) return
+    return paintProgressive(target, () => reliefSources.current!, overlayView, kmPerPixel, () =>
+      mapRef.current?.refresh(),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlay])
+
+  // A ficha do ponto mostra o clima do lugar: com altitude e sem clima ainda
+  // (corpo recem-aberto), o clima e calculado no worker na primeira ficha.
+  useEffect(() => {
+    if (selection?.kind !== 'poi' || climate || reliefProgress !== null || !elevationRef.current) return
+    void runRelief(reliefSettings, true)
+  }, [selection, climate, reliefProgress, runRelief, reliefSettings])
+  const placeClimate = useMemo(() => {
+    if (!hasElevation) return null
+    return (x: number, y: number): string | null => {
+      if (!climate) return null
+      const px = Math.min(base.width - 1, Math.max(0, Math.floor(x)))
+      const py = Math.min(base.height - 1, Math.max(0, Math.floor(y)))
+      return describePlace(climate, px, py, reliefInfoOf(layers.relief[py * base.width + px])?.label ?? null)
+    }
+  }, [hasElevation, climate, base, layers])
+
+  /** A leitura do hover no modo Relevo: marca, altitude, clima e bioma sugerido. */
+  const reliefHover = useCallback(
+    (x: number, y: number): string | null => {
+      const i = y * base.width + x
+      const parts: string[] = []
+      const mark = reliefInfoOf(layers.relief[i])
+      if (mark) parts.push(mark.label)
+      if (climate) parts.push(describeClimate(climate, x, y))
+      else if (elevationRef.current) {
+        const h = elevationRef.current[i] - ELEVATION_OFFSET
+        parts.push(Math.round(h).toLocaleString('pt-BR') + ' m')
+      }
+      const s = suggestion?.pixels[i] ?? 0
+      if (s) parts.push(BIOMES[SUGGESTED_TYPES[s - 1]].label)
+      return parts.length ? parts.join(' · ') : null
+    },
+    [base.width, layers, climate, suggestion],
+  )
+
   /* ------------------------------------------------------------- teclado */
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1365,8 +1720,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         return
       }
       // Trocar a visao vale nos dois modos; o resto e de quem esta editando.
-      if (event.key === '1') setView((v) => ({ ...v, mode: 'politica' }))
-      if (event.key === '2') setView((v) => ({ ...v, mode: 'biomas' }))
+      if (event.key === '1') setView((v) => ({ ...v, mode: 'biomas' }))
+      if (event.key === '2') setView((v) => ({ ...v, mode: 'politica' }))
       if (event.key === '3') setView((v) => ({ ...v, mode: 'mista' }))
       if (!editing) return
       if (event.key === 'g') setTool('bucket')
@@ -1380,11 +1735,26 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.key === ']') setBrushSize((s) => (s < 1 ? 1 : Math.min(BRUSH_MAX, Math.round(s * 1.25) + 1)))
       if (event.key === 'e') setErasing((v) => !v)
       if (event.key === 'p') setProtect((v) => !v)
+      if (event.key === 'r') toggleRelief()
       if (event.key === 'Delete' && selection?.kind === 'poi') deletePoi(selection.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [placingPoi, undo, selection, deletePoi, isolated, globe, editing, settingsOpen, reprojectOpen, dirty, busy, save])
+  }, [
+    placingPoi,
+    undo,
+    selection,
+    deletePoi,
+    isolated,
+    globe,
+    editing,
+    settingsOpen,
+    reprojectOpen,
+    dirty,
+    busy,
+    save,
+    toggleRelief,
+  ])
 
   /* -------------------------------------------------------------- paleta */
 
@@ -1478,22 +1848,33 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const stencil: Stencil = useMemo(() => {
     if (activePaint.layer === 'terrain') return null
     if (activePaint.layer === 'biome') return PHASE_BIT.solid
+    if (activePaint.layer === 'relief') {
+      // Marca de terra so pega no chao; de mar, so na agua. Apagar, nas duas.
+      const info = reliefInfoOf(activePaint.slot)
+      if (erasing || !info) return PHASE_BIT.solid | PHASE_BIT.liquid
+      return info.phase === 'liquid' ? PHASE_BIT.liquid : PHASE_BIT.solid
+    }
     const entity = world.territories.find((t) => t.slot === activePaint.slot)
     return entity ? PHASE_BIT[TERRITORY_PHASE[entity.kind]] : PHASE_BIT.solid
-  }, [activePaint, world.territories])
+  }, [activePaint, world.territories, erasing])
 
+  const reliefInfo = activePaint.layer === 'relief' ? reliefInfoOf(activePaint.slot) : null
   const activeEntity =
     activePaint.layer === 'territory'
       ? world.territories.find((t) => t.slot === activePaint.slot)
       : activePaint.layer === 'biome'
         ? world.biomes.find((b) => b.slot === activePaint.slot)
-        : world.materials.find((m) => m.code === activePaint.slot)
-  const activeLabel = activeEntity?.name ?? null
-  const activeColor = activeEntity
-    ? 'color' in activeEntity
-      ? activeEntity.color
-      : BIOMES[activeEntity.type].color
-    : null
+        : activePaint.layer === 'terrain'
+          ? world.materials.find((m) => m.code === activePaint.slot)
+          : undefined
+  const activeLabel = reliefInfo ? reliefInfo.label : (activeEntity?.name ?? null)
+  const activeColor = reliefInfo
+    ? reliefInfo.color
+    : activeEntity
+      ? 'color' in activeEntity
+        ? activeEntity.color
+        : BIOMES[activeEntity.type].color
+      : null
 
   // O recorte so existe se o territorio ja tem tinta no mapa: sem pixels nao
   // ha o que mostrar, e a bbox nem seria medida.
@@ -1520,6 +1901,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         onToggleLabels={() => setShowLabels((v) => !v)}
         showGuides={showGuides}
         onToggleGuides={() => setShowGuides((v) => !v)}
+        canShadeRelief={hasElevation}
         showPois={showPois}
         onTogglePois={() => setShowPois((v) => !v)}
         erasing={erasing}
@@ -1528,6 +1910,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         onToggleGlobe={() => setGlobe((v) => !v)}
         editing={editing}
         onToggleEditing={() => setEditing((v) => !v)}
+        relief={reliefMode}
+        onToggleRelief={toggleRelief}
         dirty={dirty}
         status={status}
         busy={busy}
@@ -1598,6 +1982,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           showPois={showPois}
           showLabels={showLabels}
           showGuides={showGuides}
+          relief={layers.relief}
+          overlay={overlay}
+          hoverInfo={reliefMode ? reliefHover : undefined}
         />
 
         {globe && (
@@ -1622,6 +2009,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             makeLines={makeGlobeLines}
             version={view.mode + view.showBorders + paletteVersion + ':' + layerVersion}
             pois={showPois ? world.pois.filter((p) => visiblePoiTypes.has(p.type)) : []}
+            territoryStats={territoryStats}
+            showLabels={showLabels}
+            selectedSlot={selection?.kind === 'territory' ? selection.slot : null}
             // O painel fica a vista ao lado do globo: a ficha abre ali mesmo.
             onSelectPoi={(id) => setSelection({ kind: 'poi', id })}
             onClose={() => setGlobe(false)}
@@ -1648,7 +2038,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             onBrushSize={setBrushSize}
             // Cortando sem nada armado, Preservar nao teria a quem preservar.
             protectLayer={
-              activePaint.layer === 'terrain' || (tool === 'cut' && activePaint.slot === 0)
+              activePaint.layer === 'terrain' ||
+              activePaint.layer === 'relief' ||
+              (tool === 'cut' && activePaint.slot === 0)
                 ? null
                 : activePaint.layer
             }
@@ -1661,6 +2053,25 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           />
         )}
 
+        {reliefMode ? (
+          <ReliefPanel
+            settings={reliefSettings}
+            onSettings={updateReliefSettings}
+            armed={activePaint.layer === 'relief' ? activePaint.slot : 0}
+            erasing={erasing}
+            onArm={armRelief}
+            view={reliefView}
+            onView={setReliefView}
+            hasElevation={elevationRef.current !== null}
+            hasClimate={climate !== null}
+            stale={reliefStale}
+            progress={reliefProgress}
+            onGenerate={(reseed) => void generateRelief(reseed)}
+            suggestion={suggestion ? { areas: suggestion.areas, types: suggestion.types } : null}
+            onApplyBiomes={applyBiomes}
+            autoBiomes={world.biomes.filter((b) => b.auto).length}
+          />
+        ) : (
         <Sidebar
           editing={editing}
           world={world}
@@ -1670,6 +2081,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           biomeStats={biomeStats}
           materialStats={materialStats}
           poiOwners={poiOwners}
+          biomeOverlap={biomeOverlap}
+          territoryNeighbors={territoryNeighbors}
           phaseTotals={phaseTotals}
           onSelect={setSelection}
           onCountSpecks={countSpecks}
@@ -1686,6 +2099,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onFrame={(stats, which) => mapRef.current?.frame(stats, which)}
           onCreateTerritory={createTerritory}
           onCreateBiome={createBiome}
+          placeClimate={placeClimate}
           onUpdateTerritory={updateTerritory}
           hydroAuto={hydroAuto}
           onHydroAuto={setHydroAuto}
@@ -1712,6 +2126,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             })
           }
         />
+        )}
       </div>
 
       {isolatedEntity && isolatedStats && (

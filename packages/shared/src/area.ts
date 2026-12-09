@@ -42,3 +42,10 @@ export function formatKm2(km2: number): string {
 export function formatKm(km: number): string {
   return KM2.format(km) + ' km'
 }
+
+const KM_EXACT = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 })
+
+/** Medida digitada, sem arredondar a parte decimal: "12.742,5 km". */
+export function formatKmExact(km: number): string {
+  return KM_EXACT.format(km) + ' km'
+}
