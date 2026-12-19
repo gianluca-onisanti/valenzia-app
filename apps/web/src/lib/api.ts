@@ -27,7 +27,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch('/api' + path, { cache: 'no-store', ...init })
   } catch {
-    throw new ApiError(0, 'Sem conexao com o servidor. Ele esta rodando?')
+    throw new ApiError(0, 'Sem conexão com o servidor. Ele está rodando?')
   }
   if (!res.ok) {
     let message = res.statusText || 'Erro ' + res.status
@@ -57,8 +57,8 @@ export const api = {
   async getLayer(id: string, kind: LayerKind): Promise<Blob> {
     const res = await fetch('/api/bodies/' + id + '/layers/' + kind, { cache: 'no-store' })
     // 204: camada opcional que ainda nao existe -- para quem chama, e um 404.
-    if (res.status === 204) throw new ApiError(404, 'Camada ' + kind + ' ainda nao existe')
-    if (!res.ok) throw new ApiError(res.status, 'Nao consegui baixar a camada ' + kind)
+    if (res.status === 204) throw new ApiError(404, 'Camada ' + kind + ' ainda não existe')
+    if (!res.ok) throw new ApiError(res.status, 'Não consegui baixar a camada ' + kind)
     return res.blob()
   },
 

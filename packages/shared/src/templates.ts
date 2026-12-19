@@ -49,7 +49,7 @@ export function withIce(materials: Material[]): Material[] {
 export const TEMPLATES: Record<TemplateId, Template> = {
   oceanico: {
     id: 'oceanico',
-    label: 'Oceanico',
+    label: 'Oceânico',
     hint: 'Tudo mar: desenhe os continentes por cima',
     fill: 0,
     materials: withIce([
@@ -95,14 +95,14 @@ export const TEMPLATES: Record<TemplateId, Template> = {
   gasoso: {
     id: 'gasoso',
     label: 'Gigante gasoso',
-    hint: 'So gas, em faixas, com aneis: pinte as tempestades por cima',
+    hint: 'Só gás, em faixas, com anéis: pinte as tempestades por cima',
     fill: 0,
     rings: { inner: 1.25, outer: 2.3, color: '#d8c49a', color2: '#9c8466', opacity: 0.8, seed: 7 },
     axialTilt: 27,
     materials: [
       {
         code: 0,
-        name: 'Gas claro',
+        name: 'Gás claro',
         phase: 'gas',
         color: '#e4c79a',
         texture: { pattern: 'faixas', color2: '#b07a52', intensity: 0.75, scale: 90 },

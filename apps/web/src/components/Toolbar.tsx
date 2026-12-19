@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { ViewMode, ViewOptions } from '../lib/layers'
+import type { PoiType } from '../types'
+import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
 
 interface ToolbarProps {
   worldName: string
@@ -22,6 +24,10 @@ interface ToolbarProps {
   canShadeRelief: boolean
   showPois: boolean
   onTogglePois: () => void
+  /** Os tipos de ponto que aparecem no mapa e no globo (submenu de Pontos). */
+  visiblePoiTypes: Set<PoiType>
+  onTogglePoiType: (type: PoiType) => void
+  onSetPoiTypes: (types: PoiType[]) => void
   erasing: boolean
   onToggleErasing: () => void
   globe: boolean
@@ -47,24 +53,29 @@ const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   {
     id: 'biomas',
     label: 'Biomas',
-    hint: 'So as cores dos biomas, com as fronteiras por cima (1)',
+    hint: 'Só as cores dos biomas, com as fronteiras por cima (1)',
   },
-  { id: 'politica', label: 'Politica', hint: 'So as cores dos paises e das aguas (2)' },
-  { id: 'mista', label: 'Mista', hint: 'Bioma em hachura sobre a cor do pais (3)' },
+  { id: 'politica', label: 'Política', hint: 'Só as cores dos países e das águas (2)' },
+  { id: 'mista', label: 'Mista', hint: 'Bioma em hachura sobre a cor do país (3)' },
 ]
 
 export function Toolbar(props: ToolbarProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [poiMenu, setPoiMenu] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (!menuOpen) setPoiMenu(false)
     if (!menuOpen) return
     const onDown = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false)
     }
+    // O Esc fecha so o menu, sem chegar ao editor (que escuta na window).
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false)
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setMenuOpen(false)
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
@@ -101,7 +112,7 @@ export function Toolbar(props: ToolbarProps) {
       </nav>
       <button
         className="icon-button"
-        title="Dados do corpo: nome, tamanho, orbita"
+        title="Dados do corpo: nome, tamanho, órbita"
         onClick={props.onOpenSettings}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -117,7 +128,7 @@ export function Toolbar(props: ToolbarProps) {
         aria-pressed={props.editing}
         title={
           props.editing
-            ? 'Voltar a so visualizar: navegar e ler as fichas'
+            ? 'Voltar a só visualizar: navegar e ler as fichas'
             : 'Editar: ferramentas, fichas e pontos (no mapa e no globo)'
         }
         onClick={props.onToggleEditing}
@@ -162,7 +173,7 @@ export function Toolbar(props: ToolbarProps) {
       {props.editing && props.canErase && (
         <button
           className={'chip' + (props.erasing ? ' active' : '')}
-          title="Apagar em vez de pintar (E). O laco, o pincel e o balde e que marcam a area."
+          title="Apagar em vez de pintar (E). O laço, o pincel e o balde é que marcam a área."
           onClick={props.onToggleErasing}
         >
           Apagar
@@ -208,7 +219,7 @@ export function Toolbar(props: ToolbarProps) {
           className="icon-button"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          title="Mais opcoes"
+          title="Mais opções"
           onClick={() => setMenuOpen((v) => !v)}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -291,10 +302,67 @@ export function Toolbar(props: ToolbarProps) {
               />
               Nomes
             </label>
-            <label className="menu-toggle">
-              <input type="checkbox" checked={props.showPois} onChange={props.onTogglePois} />
-              Pontos
-            </label>
+            <div
+              className={'menu-sub' + (poiMenu ? ' open' : '')}
+              onMouseEnter={() => setPoiMenu(true)}
+              onMouseLeave={() => setPoiMenu(false)}
+            >
+              <div className="menu-sub-row">
+                <label className="menu-toggle">
+                  <input type="checkbox" checked={props.showPois} onChange={props.onTogglePois} />
+                  Pontos
+                  {props.showPois && props.visiblePoiTypes.size < POI_TYPE_LIST.length && (
+                    <span className="menu-note">
+                      {props.visiblePoiTypes.size} de {POI_TYPE_LIST.length}
+                    </span>
+                  )}
+                </label>
+                <button
+                  type="button"
+                  className="menu-sub-arrow"
+                  aria-haspopup="menu"
+                  aria-expanded={poiMenu}
+                  title="Quais tipos de ponto mostrar"
+                  onClick={() => setPoiMenu((v) => !v)}
+                >
+                  <span aria-hidden="true">›</span>
+                </button>
+              </div>
+              {poiMenu && (
+                <div className="menu menu--sub" role="menu" aria-label="Tipos de ponto no mapa">
+                  <div className="menu-label">Mostrar no mapa</div>
+                  {POI_TYPE_LIST.map((type) => (
+                    <label key={type} className="menu-toggle">
+                      <input
+                        type="checkbox"
+                        checked={props.visiblePoiTypes.has(type)}
+                        onChange={() => {
+                          props.onTogglePoiType(type)
+                          if (!props.showPois) props.onTogglePois()
+                        }}
+                      />
+                      <span className="dot" style={{ background: POI_TYPES[type].color }} />
+                      {POI_TYPES[type].label}
+                    </label>
+                  ))}
+                  <hr />
+                  <div className="menu-sub-actions">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        props.onSetPoiTypes(POI_TYPE_LIST)
+                        if (!props.showPois) props.onTogglePois()
+                      }}
+                    >
+                      <span>Todos</span>
+                    </button>
+                    <button type="button" onClick={() => props.onSetPoiTypes([])}>
+                      <span>Nenhum</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             <label
               className="menu-toggle"
               title="Linhas de latitude e faixas polares: onde o globo espreme o desenho"
@@ -367,10 +435,10 @@ function SaveState({ dirty, busy, onSave }: { dirty: boolean; busy: boolean; onS
       {dirty && !busy && (
         <span
           className="save-pending"
-          title="O rascunho esta guardado neste navegador, mas ainda nao no servidor"
+          title="O rascunho está guardado neste navegador, mas ainda não no servidor"
         >
           <span className="save-pending-dot" aria-hidden="true" />
-          Alteracoes nao salvas
+          Alterações não salvas
         </span>
       )}
       <button

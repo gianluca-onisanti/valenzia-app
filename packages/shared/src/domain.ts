@@ -70,7 +70,8 @@ export interface Territory {
   kind: TerritoryKind
   color: string
   governo?: string
-  populacao?: string
+  /** Habitantes. No banco e texto; no app, numero (ver population.ts). */
+  populacao?: number
   descricao?: string
   /** Posicao do rotulo em coordenadas da imagem; sem isso, usa o centro. */
   labelPos?: [number, number]

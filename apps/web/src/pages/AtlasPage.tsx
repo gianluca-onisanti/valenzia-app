@@ -25,7 +25,7 @@ export function AtlasPage() {
       <header className="page-head">
         <div>
           <h1>Atlas</h1>
-          <p className="muted">Planetas e luas do seu mundo. Cada um tem o proprio mapa.</p>
+          <p className="muted">Planetas e luas do seu mundo. Cada um tem o próprio mapa.</p>
         </div>
         <div className="spacer" />
         <Link className="button button--primary" to="/atlas/novo">
@@ -33,7 +33,7 @@ export function AtlasPage() {
         </Link>
       </header>
 
-      {error && <p className="form-error">Nao consegui carregar o atlas: {error}</p>}
+      {error && <p className="form-error">Não consegui carregar o atlas: {error}</p>}
       {!tree && !error && <p className="muted">Carregando...</p>}
 
       {tree && tree.length === 0 && (
@@ -105,11 +105,11 @@ function BodyCard({ body, small }: { body: BodySummary; small?: boolean }) {
         ) : body.hasThumbnail ? (
           <img src={api.thumbnailUrl(body.id, body.revision)} alt="" loading="lazy" />
         ) : (
-          <span className="body-thumb-empty">sem previa: abra e salve uma vez</span>
+          <span className="body-thumb-empty">sem prévia: abra e salve uma vez</span>
         )}
         {draft && (
-          <span className="badge body-thumb-draft" title="Previa do rascunho deste navegador">
-            nao salvo
+          <span className="badge body-thumb-draft" title="Prévia do rascunho deste navegador">
+            não salvo
           </span>
         )}
       </div>
@@ -119,7 +119,7 @@ function BodyCard({ body, small }: { body: BodySummary; small?: boolean }) {
           <span className="badge">{body.parentId ? 'Lua' : 'Planeta'}</span>
         </div>
         <span className="muted small">
-          diametro {formatKmExact(body.radiusKm * 2)} · {ratio.toFixed(2).replace('.', ',')}x a Terra
+          diâmetro {formatKmExact(body.radiusKm * 2)} · {ratio.toFixed(2).replace('.', ',')}x a Terra
         </span>
         {body.parentId && body.orbitKm != null && (
           <span className="muted small">a {formatKm(body.orbitKm)} do planeta</span>

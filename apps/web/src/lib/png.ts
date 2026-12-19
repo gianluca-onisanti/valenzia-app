@@ -90,7 +90,7 @@ export class UnsupportedPng extends Error {}
 export async function decodeLayerPng(
   bytes: Uint8Array,
 ): Promise<{ layer: Uint16Array; width: number; height: number }> {
-  for (let i = 0; i < 8; i++) if (bytes[i] !== SIGNATURE[i]) throw new UnsupportedPng('Nao e PNG')
+  for (let i = 0; i < 8; i++) if (bytes[i] !== SIGNATURE[i]) throw new UnsupportedPng('Não é PNG')
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let width = 0
   let height = 0

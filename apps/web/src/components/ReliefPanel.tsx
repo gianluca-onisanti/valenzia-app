@@ -58,9 +58,9 @@ export function ReliefPanel(props: ReliefPanelProps) {
       </nav>
       <div className="panel-body relief-panel">
         <p className="muted small hint">
-          Marque o que cada regiao e com o laco, o pincel ou o balde. O que ficar sem
-          marca e decidido sozinho (planicie na costa, subindo para o interior; mar
-          raso na costa, fundo longe dela). Apagar (E) volta a marca para automatico.
+          Marque o que cada região é com o laço, o pincel ou o balde. O que ficar sem
+          marca é decidido sozinho (planície na costa, subindo para o interior; mar
+          raso na costa, fundo longe dela). Apagar (E) volta a marca para automático.
         </p>
 
         <h3 className="section-title">Terra</h3>
@@ -158,21 +158,21 @@ export function ReliefPanel(props: ReliefPanelProps) {
         {props.suggestion ? (
           <>
             <p className="muted small hint">
-              {props.suggestion.areas} areas de {props.suggestion.types} tipos, pelo clima e pelo
-              relevo. Aplicar pinta essas areas como biomas automaticos -- os que voce pintou a
-              mao ficam como estao
-              {props.autoBiomes > 0 ? ', e os ' + props.autoBiomes + ' automaticos de antes saem' : ''}.
+              {props.suggestion.areas} áreas de {props.suggestion.types} tipos, pelo clima e pelo
+              relevo. Aplicar pinta essas áreas como biomas automáticos -- os que você pintou a
+              mão ficam como estão
+              {props.autoBiomes > 0 ? ', e os ' + props.autoBiomes + ' automáticos de antes saem' : ''}.
               Ctrl+Z desfaz.
             </p>
             <button className="chip" disabled={busy} onClick={() => props.onView('biomas')}>
-              Ver a previa
+              Ver a prévia
             </button>{' '}
             <button className="chip active" disabled={busy} onClick={props.onApplyBiomes}>
               Aplicar biomas
             </button>
           </>
         ) : (
-          <p className="muted small hint">Gere a altitude e o clima para ver a sugestao.</p>
+          <p className="muted small hint">Gere a altitude e o clima para ver a sugestão.</p>
         )}
       </div>
     </aside>

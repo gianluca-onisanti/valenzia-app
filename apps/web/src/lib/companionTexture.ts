@@ -92,7 +92,7 @@ async function build(body: BodySummary, draft: Draft | null): Promise<CompanionT
   full.width = width
   full.height = height
   const fullCtx = full.getContext('2d')
-  if (!fullCtx) throw new Error('Canvas 2D indisponivel')
+  if (!fullCtx) throw new Error('Canvas 2D indisponível')
   paintComposite(
     fullCtx,
     base,
@@ -109,7 +109,7 @@ async function build(body: BodySummary, draft: Draft | null): Promise<CompanionT
   small.width = w
   small.height = h
   const ctx = small.getContext('2d', { willReadFrequently: true })
-  if (!ctx) throw new Error('Canvas 2D indisponivel')
+  if (!ctx) throw new Error('Canvas 2D indisponível')
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(full, 0, 0, w, h)

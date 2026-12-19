@@ -46,9 +46,9 @@ export function HomePage() {
 export function NotFoundPage() {
   return (
     <div className="page">
-      <h1>Pagina nao encontrada</h1>
+      <h1>Página não encontrada</h1>
       <p>
-        <Link to="/">Voltar ao inicio</Link>
+        <Link to="/">Voltar ao início</Link>
       </p>
     </div>
   )

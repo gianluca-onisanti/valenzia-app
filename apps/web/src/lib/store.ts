@@ -1,4 +1,4 @@
-import { isUuid, slug, type Material } from '@valenzia/shared'
+import { isUuid, parsePopulation, slug, type Material } from '@valenzia/shared'
 import type { BiomeArea, Poi, Territory, World } from '../types'
 import { UnsupportedPng, decodeLayerPng, encodeLayerPng } from './png'
 
@@ -29,13 +29,19 @@ function mergeMaterials(draft: Material[], server: Material[]): Material[] {
   return extra.length ? [...draft, ...extra] : draft
 }
 
+/** A populacao era texto (arquivos e rascunhos antigos); hoje e numero. */
+function fixPopulation(t: Territory): Territory {
+  const raw = t.populacao as unknown
+  return typeof raw === 'string' ? { ...t, populacao: parsePopulation(raw) } : t
+}
+
 export function normalizeWorld(raw: Partial<World>, fallbackMaterials: Material[]): World {
   const fix = <T extends { id?: string }>(items: T[] | undefined) =>
     (items ?? []).map((item) => ({ ...item, id: isUuid(item.id) ? item.id : newId() }))
   return {
     name: raw.name ?? 'Sem nome',
     materials: raw.materials?.length ? mergeMaterials(raw.materials, fallbackMaterials) : fallbackMaterials,
-    territories: fix(raw.territories) as Territory[],
+    territories: (fix(raw.territories) as Territory[]).map(fixPopulation),
     biomes: fix(raw.biomes) as BiomeArea[],
     pois: fix(raw.pois) as Poi[],
     relief: raw.relief ?? null,
@@ -106,7 +112,7 @@ export async function decodeLayer(
       willReadFrequently: true,
       colorSpace: 'srgb',
     }) as CanvasRenderingContext2D | null
-    if (!ctx) throw new Error('Canvas 2D indisponivel neste navegador.')
+    if (!ctx) throw new Error('Canvas 2D indisponível neste navegador.')
     ctx.imageSmoothingEnabled = false
     ctx.drawImage(bitmap, 0, 0)
     const { data } = ctx.getImageData(0, 0, width, height, { colorSpace: 'srgb' })
@@ -144,7 +150,7 @@ async function loadBitmap(source: Blob | string): Promise<ImageBitmap | HTMLImag
     return await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image()
       el.onload = () => resolve(el)
-      el.onerror = () => reject(new Error('Camada ilegivel'))
+      el.onerror = () => reject(new Error('Camada ilegível'))
       el.src = url
     })
   } finally {
@@ -231,7 +237,9 @@ export async function readDraft(bodyId: string): Promise<Draft | null> {
   try {
     const draft = await idbGet<Draft>(draftKey(bodyId))
     // Rascunho do formato antigo (sem terreno) nao serve para o mapa novo.
-    return draft && draft.terrain ? draft : null
+    if (!draft || !draft.terrain) return null
+    draft.world.territories = draft.world.territories.map(fixPopulation)
+    return draft
   } catch {
     return null
   }

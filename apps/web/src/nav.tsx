@@ -23,9 +23,9 @@ const stroke = {
 export const NAV: NavItem[] = [
   {
     id: 'inicio',
-    label: 'Inicio',
+    label: 'Início',
     to: '/',
-    hint: 'Visao geral',
+    hint: 'Visão geral',
     icon: (
       <g {...stroke}>
         <path d="M4 11l8-6.5 8 6.5" />
@@ -50,7 +50,7 @@ export const NAV: NavItem[] = [
     id: 'campanhas',
     label: 'Campanhas',
     to: '/campanhas',
-    hint: 'Sessoes, arcos e anotacoes de mesa',
+    hint: 'Sessões, arcos e anotações de mesa',
     soon: true,
     icon: (
       <g {...stroke}>
@@ -63,7 +63,7 @@ export const NAV: NavItem[] = [
     id: 'personagens',
     label: 'Personagens',
     to: '/personagens',
-    hint: 'Herois, vilões e coadjuvantes',
+    hint: 'Heróis, vilões e coadjuvantes',
     soon: true,
     icon: (
       <g {...stroke}>
@@ -74,7 +74,7 @@ export const NAV: NavItem[] = [
   },
   {
     id: 'bestiario',
-    label: 'Bestiario',
+    label: 'Bestiário',
     to: '/bestiario',
     hint: 'Criaturas e monstros',
     soon: true,

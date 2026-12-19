@@ -14,7 +14,7 @@ import { BodyFields, type BodyFieldValues } from '../components/BodyFields'
 type Origin = 'image' | 'blank'
 
 const RESOLUTIONS = [
-  { label: 'Media (2048 x 1024)', width: 2048, height: 1024 },
+  { label: 'Média (2048 x 1024)', width: 2048, height: 1024 },
   { label: 'Grande (4096 x 2048)', width: 4096, height: 2048 },
   { label: 'Pequena (1024 x 512)', width: 1024, height: 512 },
 ]
@@ -130,7 +130,7 @@ export function NewBodyPage() {
 
       <form className="new-body" onSubmit={submit}>
         <section className="card">
-          <h2>Como comecar</h2>
+          <h2>Como começar</h2>
           <div className="origin-choice">
             <button
               type="button"
@@ -150,8 +150,8 @@ export function NewBodyPage() {
             >
               <strong>Em branco</strong>
               <span className="muted small">
-                Comece de um modelo (oceano, rocha, gas...) e desenhe os
-                continentes com o pincel e o laco.
+                Comece de um modelo (oceano, rocha, gás...) e desenhe os
+                continentes com o pincel e o laço.
               </span>
             </button>
           </div>
@@ -175,7 +175,7 @@ export function NewBodyPage() {
                 ) : (
                   <span>
                     <strong>Escolher imagem</strong>
-                    <span className="muted small"> PNG, JPG ou WebP, ate 30 MB</span>
+                    <span className="muted small"> PNG, JPG ou WebP, até 30 MB</span>
                   </span>
                 )}
               </label>
@@ -191,7 +191,7 @@ export function NewBodyPage() {
                     </p>
                     <p className="muted small">
                       Terra em branco, mar em preto. Se estiver invertido, o canto
-                      superior esquerdo da imagem nao e mar -- ele e a referencia.
+                      superior esquerdo da imagem não é mar -- ele é a referência.
                     </p>
                     <ProjectionChoice
                       width={preview.width}
@@ -255,7 +255,7 @@ export function NewBodyPage() {
                 })}
               </div>
               <label className="form-field">
-                <span>Resolucao do mapa</span>
+                <span>Resolução do mapa</span>
                 <select value={resolution} onChange={(e) => setResolution(Number(e.target.value))}>
                   {RESOLUTIONS.map((r, i) => (
                     <option key={r.label} value={i}>
@@ -264,7 +264,7 @@ export function NewBodyPage() {
                   ))}
                 </select>
                 <small className="muted">
-                  E o nivel de detalhe do desenho, nao o tamanho do planeta.
+                  É o nível de detalhe do desenho, não o tamanho do planeta.
                 </small>
               </label>
             </div>
@@ -315,13 +315,13 @@ function ProjectionChoice(props: {
   const reach = fmtDeg(mercatorMaxLat(props.width, props.height))
   return (
     <div className="form-field">
-      <span>Projecao da imagem</span>
+      <span>Projeção da imagem</span>
       <div className="segmented">
         <button
           type="button"
           className={props.projection === 'equirect' ? 'active' : ''}
           onClick={() => props.onProjection('equirect')}
-          title="Cada linha da imagem e uma latitude, de polo a polo"
+          title="Cada linha da imagem é uma latitude, de polo a polo"
         >
           Equirretangular
         </button>
@@ -329,7 +329,7 @@ function ProjectionChoice(props: {
           type="button"
           className={props.projection === 'mercator' ? 'active' : ''}
           onClick={() => props.onProjection('mercator')}
-          title="Mapa-mundi plano comum: a forma se mantem, os polos ficam de fora"
+          title="Mapa-múndi plano comum: a forma se mantém, os polos ficam de fora"
         >
           Mercator
         </button>

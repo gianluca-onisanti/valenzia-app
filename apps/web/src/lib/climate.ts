@@ -803,11 +803,11 @@ export function describePlace(climate: ClimateGrid, x: number, y: number, mark: 
   const h = climate.heightAt(x, y)
   const t = climate.temperatureAt(x, y)
   const fmt = (v: number) => Math.round(v).toLocaleString('pt-BR')
-  if (h < 0) return 'No mar, ' + fmt(-h) + ' m de fundo; agua a ' + fmt(t) + ' °C na superficie'
+  if (h < 0) return 'No mar, ' + fmt(-h) + ' m de fundo; água a ' + fmt(t) + ' °C na superfície'
   const r = climate.rainAt(x, y)
   const kind =
     mark ??
-    (h < 120 ? 'Planicie' : h < 500 ? 'Terras baixas' : h < 1200 ? 'Planalto' : h < 2800 ? 'Serra' : 'Alta montanha')
+    (h < 120 ? 'Planície' : h < 500 ? 'Terras baixas' : h < 1200 ? 'Planalto' : h < 2800 ? 'Serra' : 'Alta montanha')
   const side = climate.sideAt(x, y)
   const where =
     side === SIDE_WINDWARD
@@ -823,6 +823,6 @@ export function describePlace(climate: ClimateGrid, x: number, y: number, mark: 
 /** Uma frase do tipo de clima (para a ficha): "quente e umido", "frio e seco". */
 export function climateWords(t: number, rain: number): string {
   const temp = t >= 24 ? 'quente' : t >= 16 ? 'ameno' : t >= 6 ? 'fresco' : t >= -5 ? 'frio' : 'gelado'
-  const wet = rain >= 2000 ? 'muito umido' : rain >= 1000 ? 'umido' : rain >= 500 ? 'meio seco' : rain >= 250 ? 'seco' : 'arido'
+  const wet = rain >= 2000 ? 'muito úmido' : rain >= 1000 ? 'úmido' : rain >= 500 ? 'meio seco' : rain >= 250 ? 'seco' : 'árido'
   return temp + ' e ' + wet
 }

@@ -30,6 +30,7 @@ import {
   type Poi,
   withIce,
   type Territory,
+  parsePopulation,
 } from '@valenzia/shared'
 import { createDb } from '../db/client'
 import { bodies } from '../db/schema'
@@ -42,7 +43,8 @@ const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
 interface LegacyWorld {
   name?: string
-  territories?: (Omit<Territory, 'id'> & { id?: string; capital?: string })[]
+  // A populacao era texto livre no world.json antigo.
+  territories?: (Omit<Territory, 'id' | 'populacao'> & { id?: string; capital?: string; populacao?: string | number })[]
   biomes?: (Omit<BiomeArea, 'id'> & { id?: string })[]
   pois?: (Omit<Poi, 'id'> & { id?: string })[]
 }
@@ -106,8 +108,8 @@ async function readBase(dir: string): Promise<Base> {
     : []
   if (images.length === 0) {
     throw new Error(
-      'Nao achei o gabarito em ' + dir + ' (nem mask.png + data/geo.json, nem imagem em source/). ' +
-        'Veja no topo deste arquivo como recuperar os arquivos antigos do historico do git.',
+      'Não achei o gabarito em ' + dir + ' (nem mask.png + data/geo.json, nem imagem em source/). ' +
+        'Veja no topo deste arquivo como recuperar os arquivos antigos do histórico do git.',
     )
   }
   console.log('> Sem mask.png: extraindo terra e mar de source/' + images[0])
@@ -142,7 +144,7 @@ async function main() {
     const existing = await db.select({ id: bodies.id }).from(bodies).where(eq(bodies.name, name))
     if (existing.length && !force) {
       throw new Error(
-        'Ja existe um corpo chamado "' + name + '" no banco. Use --force para importar de novo mesmo assim.',
+        'Já existe um corpo chamado "' + name + '" no banco. Use --force para importar de novo mesmo assim.',
       )
     }
 
@@ -168,7 +170,7 @@ async function main() {
         kind: t.kind,
         color: t.color,
         governo: blank(t.governo),
-        populacao: blank(t.populacao),
+        populacao: typeof t.populacao === 'number' ? t.populacao : parsePopulation(t.populacao),
         descricao: blank(t.descricao),
         labelPos: t.labelPos,
       })),
@@ -190,9 +192,9 @@ async function main() {
     })
     console.log(
       '> Criado "' + body.name + '" (' + body.id + '): ' +
-        body.territories.length + ' territorios, ' +
+        body.territories.length + ' territórios, ' +
         body.biomes.length + ' biomas, ' +
-        body.pois.length + ' pontos, diametro ' + radiusKm * 2 + ' km',
+        body.pois.length + ' pontos, diâmetro ' + radiusKm * 2 + ' km',
     )
   } finally {
     await sql.end()

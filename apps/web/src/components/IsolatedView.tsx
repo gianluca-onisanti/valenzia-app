@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { formatKm2 } from '@valenzia/shared'
-import type { BiomeArea, Material, Poi, Territory } from '../types'
-import { rollColumns, seamShift, type MapBase, type ViewMode, type ViewOptions } from '../lib/layers'
+import { PHASE_BIT, formatKm2 } from '@valenzia/shared'
+import type { BiomeArea, BiomeType, Material, Poi, Territory } from '../types'
+import { hexToRgb, rollColumns, seamShift, type MapBase, type ViewMode, type ViewOptions } from '../lib/layers'
 import { traceLayer } from '../lib/trace'
-import { drawScene, sceneToSvg, toShape, type Scene } from '../lib/vectorPaint'
+import { drawScene, sceneToSvg, strokePath, toShape, type Scene, type SceneEntry } from '../lib/vectorPaint'
 import { BIOMES } from '../lib/biomes'
 import { POI_TYPES } from '../lib/poiTypes'
 import { downloadBlob, slug } from '../lib/store'
+import { BiomeMix } from './BiomeMix'
 
 interface IsolatedViewProps {
   base: MapBase
@@ -20,6 +21,10 @@ interface IsolatedViewProps {
   /** Area real do territorio. */
   km2: number | null
   entity: Territory
+  /** Todos os territorios: os vizinhos aparecem em volta, em cinza. */
+  territories: Territory[]
+  /** Quem encosta no territorio: as aguas daqui ficam com a cor delas. */
+  neighbors: ReadonlySet<number>
   biomes: BiomeArea[]
   /** Pontos que caem dentro deste territorio. */
   pois: Poi[]
@@ -29,26 +34,66 @@ interface IsolatedViewProps {
 
 /** Limite de ampliacao, para um pais minusculo nao virar uma mancha so. */
 const MAX_ZOOM = 12
+/** Folga em volta do pais, em fracao do tamanho dele: e onde os vizinhos aparecem. */
+const PAD = 0.14
+
+/** O entorno: terra em cinza, agua apagada, fronteiras em cinza escuro. */
+const LAND: [number, number, number] = [86, 94, 102]
+const WATER: [number, number, number] = [36, 52, 64]
+const OUTSIDE = '#0b1016'
+const NEIGHBOR_BORDER = 'rgba(18, 24, 30, 0.85)'
+const BORDER_PX = 1.2
+
+const rgb = (c: [number, number, number]) => 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'
+
+/** O bioma vizinho em cinza: o tom sai do brilho da cor dele, sem a cor (a categoria). */
+function biomeGray(type: BiomeType): string {
+  const [r, g, b] = hexToRgb(BIOMES[type].color)
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b
+  const v = Math.round(66 + lum * 0.3)
+  return rgb([v, v + 5, v + 10])
+}
+
+type Framing = 'isolado' | 'mapeado'
+const FRAMING_KEY = 'valenzia:recorte'
+/** Margem em volta do territorio no modo Isolado, em pixels de tela. */
+const ISO_MARGIN = 16
+
+function readFraming(): Framing {
+  return localStorage.getItem(FRAMING_KEY) === 'isolado' ? 'isolado' : 'mapeado'
+}
 
 const MODES: { id: ViewMode; label: string }[] = [
   { id: 'biomas', label: 'Biomas' },
-  { id: 'politica', label: 'Politica' },
+  { id: 'politica', label: 'Política' },
   { id: 'mista', label: 'Mista' },
 ]
 
 /**
- * O territorio sozinho, grande e centralizado -- as mesmas cores, hachuras e
- * fronteiras do mapa, so que sem os vizinhos e sem o mar em volta.
+ * O territorio grande e centralizado -- as mesmas cores, hachuras e
+ * fronteiras do mapa --, de dois jeitos: Isolado (so ele, como uma peca) ou
+ * Mapeado (num recorte do mapa: em volta, os paises vizinhos e os biomas
+ * deles em cinza, so para marcar as fronteiras, e as aguas que o banham com
+ * a cor delas).
  *
- * Aqui o desenho e sempre vetorial: o recorte costuma aparecer bem maior que
- * no mapa, que e justo onde o raster entregaria o degrau do pixel.
+ * O desenho e vetorial: o recorte costuma aparecer bem maior que no mapa, que
+ * e justo onde o raster entregaria o degrau do pixel. Exportar (PNG, SVG)
+ * leva so o territorio, sem o entorno.
  */
 export function IsolatedView(props: IsolatedViewProps) {
   const { base, entity } = props
+  const W = base.width
+  const H = base.height
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<ViewMode>(props.view.mode)
   const [showPois, setShowPois] = useState(true)
+  /** Isolado: so o territorio, como uma peca. Mapeado: num recorte do mapa. */
+  const [framing, setFraming] = useState<Framing>(readFraming)
+  const chooseFraming = (next: Framing) => {
+    setFraming(next)
+    localStorage.setItem(FRAMING_KEY, next)
+  }
   const [stage, setStage] = useState({ w: 0, h: 0 })
 
   const view: ViewOptions = { mode, showBorders: props.view.showBorders }
@@ -61,54 +106,64 @@ export function IsolatedView(props: IsolatedViewProps) {
    * tudo segue como no mapa. Ver seamShift.
    */
   const rolled = useMemo(() => {
-    const shift = seamShift(props.territory, base.width, base.height, entity.slot)
+    const shift = seamShift(props.territory, W, H, entity.slot)
     let ground = props.ground
     if (shift && ground) {
       const canvas = document.createElement('canvas')
-      canvas.width = base.width
-      canvas.height = base.height
+      canvas.width = W
+      canvas.height = H
       const ctx = canvas.getContext('2d')
       if (ctx) {
         ctx.drawImage(ground, -shift, 0)
-        ctx.drawImage(ground, base.width - shift, 0)
+        ctx.drawImage(ground, W - shift, 0)
         ground = canvas
       }
     }
     return {
       shift,
-      territory: rollColumns(props.territory, base.width, shift),
-      biome: rollColumns(props.biome, base.width, shift),
+      territory: rollColumns(props.territory, W, shift),
+      biome: rollColumns(props.biome, W, shift),
+      terrain: rollColumns(base.terrain, W, shift),
       ground,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entity.slot, base.width, base.height])
+  }, [entity.slot, W, H])
   /** Onde um ponto do mapa cai no planeta girado. */
-  const rollX = (x: number) => (rolled.shift ? (x - rolled.shift + base.width) % base.width : x)
+  const rollX = (x: number) => (rolled.shift ? (x - rolled.shift + W) % W : x)
 
   // Contorna as camadas uma vez, na abertura: a pintura nao muda com o modal
   // aberto, entao nao ha por que refazer isso a cada troca de visao.
-  const scene: Scene | null = useMemo(() => {
-    const shape = (() => {
-      const loops = traceLayer(rolled.territory, base.width, base.height).get(entity.slot)
-      return loops ? toShape(loops) : null
-    })()
-    if (!shape) return null
-    const biomes = []
-    for (const [slot, loops] of traceLayer(rolled.biome, base.width, base.height)) {
+  const traced = useMemo(() => {
+    const byslot = new Map(props.territories.map((t) => [t.slot, t]))
+    const territories: SceneEntry<Territory>[] = []
+    for (const [slot, loops] of traceLayer(rolled.territory, W, H)) {
+      const found = byslot.get(slot)
+      const s = toShape(loops)
+      if (found && s) territories.push({ entity: found, shape: s })
+    }
+    const biomes: SceneEntry<BiomeArea>[] = []
+    for (const [slot, loops] of traceLayer(rolled.biome, W, H)) {
       const found = props.biomes.find((b) => b.slot === slot)
       const s = toShape(loops)
       if (found && s) biomes.push({ entity: found, shape: s })
     }
-    // O recorte ja tem o proprio contorno; a linha da costa seria redundante.
-    return { solid: null, terrain: rolled.ground, territories: [{ entity, shape }], biomes }
+    return { territories, biomes }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rolled, base.width, base.height])
+  }, [rolled, W, H])
+
+  /** O territorio sozinho, como o recorte sempre foi: e o que se exporta. */
+  const scene: Scene | null = useMemo(() => {
+    const own = traced.territories.find((e) => e.entity.slot === entity.slot)
+    if (!own) return null
+    // O recorte ja tem o proprio contorno; a linha da costa seria redundante.
+    return { solid: null, terrain: rolled.ground, territories: [own], biomes: traced.biomes }
+  }, [traced, rolled, entity.slot])
 
   const bounds = scene?.territories[0].shape.bounds ?? [0, 0, 1, 1]
   const width = Math.max(1, bounds[2] - bounds[0])
   const height = Math.max(1, bounds[3] - bounds[1])
 
-  // Mede a area util do modal para encaixar o recorte inteiro nela.
+  // Mede a area util do modal: o recorte ocupa toda ela.
   useLayoutEffect(() => {
     const node = stageRef.current
     if (!node) return
@@ -119,63 +174,188 @@ export function IsolatedView(props: IsolatedViewProps) {
     return () => observer.disconnect()
   }, [])
 
-  const scale = useMemo(() => {
-    if (!stage.w || !stage.h) return 0
-    return Math.min(MAX_ZOOM, Math.min(stage.w / width, stage.h / height))
-  }, [stage, width, height])
+  /**
+   * O pedaco do mapa na tela, em pixels do mapa: o pais inteiro com uma
+   * folga, esticado ate encher o palco. Na vertical ele nao passa dos polos
+   * (a nao ser que o palco seja mais alto que o mapa todo).
+   */
+  const frame = useMemo(() => {
+    if (!stage.w || !stage.h) return null
+    if (framing === 'isolado') {
+      // So o territorio, encaixado no palco com uma margem.
+      const scale = Math.min(
+        MAX_ZOOM,
+        Math.max(1, stage.w - 2 * ISO_MARGIN) / width,
+        Math.max(1, stage.h - 2 * ISO_MARGIN) / height,
+      )
+      return { x0: bounds[0], y0: bounds[1], w: width, h: height, scale }
+    }
+    const scale = Math.min(MAX_ZOOM, stage.w / (width * (1 + 2 * PAD)), stage.h / (height * (1 + 2 * PAD)))
+    const w = stage.w / scale
+    const h = stage.h / scale
+    const cy = (bounds[1] + bounds[3]) / 2
+    let y0 = cy - h / 2
+    if (h < H) y0 = Math.min(H - h, Math.max(0, y0))
+    return { x0: (bounds[0] + bounds[2]) / 2 - w / 2, y0, w, h, scale }
+  }, [stage, width, height, bounds, H, framing])
+
+  /**
+   * O chao sem dono (terra ou agua que nenhum territorio pegou), em raster,
+   * so no pedaco da tela: e o fundo do entorno. Por cima vem tudo em vetor.
+   */
+  const backdrop = useMemo(() => {
+    if (!frame || framing === 'isolado') return null
+    const x0 = Math.floor(frame.x0)
+    const y0 = Math.max(0, Math.floor(frame.y0))
+    const x1 = Math.ceil(frame.x0 + frame.w)
+    const y1 = Math.min(H, Math.ceil(frame.y0 + frame.h))
+    const step = Math.max(1, Math.ceil((x1 - x0) / 2048))
+    const w = Math.max(1, Math.ceil((x1 - x0) / step))
+    const h = Math.max(1, Math.ceil((y1 - y0) / step))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    const img = ctx.createImageData(w, h)
+    const px = img.data
+    for (let j = 0; j < h; j++) {
+      const y = Math.min(H - 1, y0 + j * step)
+      for (let i = 0; i < w; i++) {
+        const x = (((x0 + i * step) % W) + W) % W
+        const wet = (base.phaseBit[rolled.terrain[y * W + x]] & PHASE_BIT.liquid) !== 0
+        const c = wet ? WATER : LAND
+        const k = (j * w + i) * 4
+        px[k] = c[0]
+        px[k + 1] = c[1]
+        px[k + 2] = c[2]
+        px[k + 3] = 255
+      }
+    }
+    ctx.putImageData(img, 0, 0)
+    return { canvas, x: x0, y: y0, w: w * step, h: h * step }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame, rolled, W, H, framing])
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || !scene || !scale) return
+    if (!canvas || !scene || !frame) return
     const dpr = window.devicePixelRatio || 1
-    const total = scale * dpr
-    canvas.width = Math.round(width * total)
-    canvas.height = Math.round(height * total)
+    const t = frame.scale * dpr
+    canvas.width = Math.round(frame.w * t)
+    canvas.height = Math.round(frame.h * t)
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    ctx.setTransform(total, 0, 0, total, -bounds[0] * total, -bounds[1] * total)
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+
+    if (framing === 'isolado') {
+      // O jeito de antes: so o territorio, sem fundo (o xadrez aparece em volta).
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      ctx.setTransform(t, 0, 0, t, -frame.x0 * t, -frame.y0 * t)
+      drawScene(ctx, scene, {
+        base,
+        materials: props.materials,
+        view,
+        scale: t,
+        selection: null,
+        only: entity.slot,
+      })
+      return
+    }
+
+    ctx.fillStyle = OUTSIDE
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.setTransform(t, 0, 0, t, -frame.x0 * t, -frame.y0 * t)
+
+    // O entorno. O mapa da a volta: perto da emenda, a outra ponta aparece.
+    if (backdrop) {
+      ctx.imageSmoothingEnabled = true
+      ctx.drawImage(backdrop.canvas, backdrop.x, backdrop.y, backdrop.w, backdrop.h)
+    }
+    const fx0 = frame.x0
+    const fx1 = frame.x0 + frame.w
+    const fy0 = frame.y0
+    const fy1 = frame.y0 + frame.h
+    const shades = mode !== 'politica'
+    for (const off of [-W, 0, W]) {
+      if (fx1 < off || fx0 > off + W) continue
+      const seen = (b: [number, number, number, number]) =>
+        b[0] + off <= fx1 && b[2] + off >= fx0 && b[1] <= fy1 && b[3] >= fy0
+      ctx.save()
+      ctx.translate(off, 0)
+      for (const { entity: o, shape } of traced.territories) {
+        if (o.slot === entity.slot || !seen(shape.bounds)) continue
+        if (o.kind === 'sea') ctx.fillStyle = props.neighbors.has(o.slot) ? o.color : rgb(WATER)
+        else ctx.fillStyle = rgb(LAND)
+        ctx.fill(shape.path)
+      }
+      if (shades) {
+        for (const { entity: b, shape } of traced.biomes) {
+          if (!seen(shape.bounds)) continue
+          ctx.fillStyle = biomeGray(b.type)
+          ctx.fill(shape.path)
+        }
+      }
+      ctx.lineJoin = 'round'
+      ctx.lineCap = 'round'
+      ctx.lineWidth = BORDER_PX / frame.scale
+      ctx.strokeStyle = NEIGHBOR_BORDER
+      for (const { entity: o, shape } of traced.territories) {
+        if (o.kind === 'sea' || o.slot === entity.slot || !seen(shape.bounds)) continue
+        ctx.stroke(strokePath(shape, W))
+      }
+      ctx.restore()
+    }
+
+    // O territorio, por cima, com uma sombra que o descola do entorno.
+    const own = scene.territories[0].shape.path
+    ctx.save()
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
+    ctx.shadowBlur = 16 * dpr
+    ctx.shadowOffsetY = 4 * dpr
+    ctx.fillStyle = entity.color
+    ctx.fill(own)
+    ctx.restore()
     drawScene(ctx, scene, {
       base,
       materials: props.materials,
       view,
-      scale: total,
+      scale: t,
       selection: null,
       only: entity.slot,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene, scale, mode, props.view.showBorders, base, entity.slot])
+  }, [scene, frame, backdrop, traced, mode, framing, props.view.showBorders, base, entity.slot])
 
-  /** Quanto de cada bioma cai dentro das fronteiras, lido da pintura. */
-  const legend = useMemo(() => {
-    const areas = new Map<number, number>()
+  /**
+   * A mistura de biomas dentro das fronteiras, por tipo, lida da pintura. Cada
+   * linha pesa pela area real (o pixel encolhe rumo aos polos), para bater com
+   * as porcentagens da ficha.
+   */
+  const mix = useMemo(() => {
+    const byType = new Map<BiomeType, number>()
+    const areas = new Set<number>()
     let total = 0
     const x0 = Math.max(0, Math.floor(bounds[0]))
     const y0 = Math.max(0, Math.floor(bounds[1]))
-    const x1 = Math.min(base.width - 1, Math.ceil(bounds[2]))
-    const y1 = Math.min(base.height - 1, Math.ceil(bounds[3]))
+    const x1 = Math.min(W - 1, Math.ceil(bounds[2]))
+    const y1 = Math.min(H - 1, Math.ceil(bounds[3]))
+    const types = new Map(props.biomes.map((b) => [b.slot, b.type]))
     for (let y = y0; y <= y1; y++) {
-      const row = y * base.width
+      const row = y * W
+      const weight = Math.cos(((y + 0.5) / H - 0.5) * Math.PI)
       for (let x = x0; x <= x1; x++) {
         if (rolled.territory[row + x] !== entity.slot) continue
-        total++
-        const bio = rolled.biome[row + x]
-        if (bio !== 0) areas.set(bio, (areas.get(bio) ?? 0) + 1)
+        total += weight
+        const type = types.get(rolled.biome[row + x])
+        if (!type) continue
+        areas.add(rolled.biome[row + x])
+        byType.set(type, (byType.get(type) ?? 0) + weight)
       }
     }
-    const rows: { name: string; color: string; share: number }[] = []
-    for (const [slot, area] of areas) {
-      const b = props.biomes.find((x) => x.slot === slot)
-      if (!b) continue
-      rows.push({
-        name: b.name,
-        color: BIOMES[b.type].color,
-        share: total ? (100 * area) / total : 0,
-      })
-    }
-    return rows.sort((a, b) => b.share - a.share)
+    return { mix: [...byType], total, areas: areas.size }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rolled, props.biomes, base.width, base.height])
+  }, [rolled, props.biomes, W, H])
 
   /** PNG no dobro do tamanho do recorte: nitido sem virar arquivo gigante. */
   const savePng = () => {
@@ -230,28 +410,38 @@ export function IsolatedView(props: IsolatedViewProps) {
           </span>
           <div className="spacer" />
 
+          <div className="segmented" role="group" aria-label="Enquadramento">
+            <button
+              className={framing === 'isolado' ? 'active' : ''}
+              title="Só o território, sem vizinhos nem mar (como sai no PNG)"
+              onClick={() => chooseFraming('isolado')}
+            >
+              Isolado
+            </button>
+            <button
+              className={framing === 'mapeado' ? 'active' : ''}
+              title="Num recorte do mapa: vizinhos em cinza, as águas que o banham"
+              onClick={() => chooseFraming('mapeado')}
+            >
+              Mapeado
+            </button>
+          </div>
+
           <div className="segmented">
             {MODES.map((m) => (
-              <button
-                key={m.id}
-                className={mode === m.id ? 'active' : ''}
-                onClick={() => setMode(m.id)}
-              >
+              <button key={m.id} className={mode === m.id ? 'active' : ''} onClick={() => setMode(m.id)}>
                 {m.label}
               </button>
             ))}
           </div>
 
-          <button
-            className={'chip' + (showPois ? ' active' : '')}
-            onClick={() => setShowPois((v) => !v)}
-          >
+          <button className={'chip' + (showPois ? ' active' : '')} onClick={() => setShowPois((v) => !v)}>
             Pontos
           </button>
-          <button className="chip" onClick={savePng}>
+          <button className="chip" onClick={savePng} title="Só o território, sem o entorno">
             PNG
           </button>
-          <button className="chip" onClick={saveSvg} title="Vetor, sem perder no zoom">
+          <button className="chip" onClick={saveSvg} title="Só o território, em vetor: sem perder no zoom">
             SVG
           </button>
           <button className="icon-button" title="Fechar (Esc)" onClick={props.onClose}>
@@ -268,44 +458,42 @@ export function IsolatedView(props: IsolatedViewProps) {
         </header>
 
         <div className="iso-stage" ref={stageRef}>
-          {!scene && <p className="muted small">Este territorio ainda nao tem pintura.</p>}
-          <div
-            className="iso-frame"
-            style={{ width: width * scale, height: height * scale, opacity: scale ? 1 : 0 }}
-          >
-            <canvas ref={canvasRef} style={{ width: '100%', height: '100%' }} />
+          {!scene && <p className="muted small">Este território ainda não tem pintura.</p>}
+          {scene && (
+            <div
+              className={'iso-frame' + (framing === 'isolado' ? ' iso-frame--isolado' : '')}
+              style={{
+                width: frame ? frame.w * frame.scale : 0,
+                height: frame ? frame.h * frame.scale : 0,
+                opacity: frame ? 1 : 0,
+              }}
+            >
+              <canvas ref={canvasRef} style={{ width: '100%', height: '100%' }} />
 
-            {showPois &&
-              props.pois.map((poi) => (
-                <button
-                  key={poi.id}
-                  className="iso-poi"
-                  style={{
-                    left: (rollX(poi.x) - bounds[0]) * scale,
-                    top: (poi.y - bounds[1]) * scale,
-                  }}
-                  title={POI_TYPES[poi.type].label}
-                  onClick={() => props.onSelectPoi(poi.id)}
-                >
-                  <span
-                    className="iso-poi-dot"
-                    style={{ background: POI_TYPES[poi.type].color }}
-                  />
-                  <span className="iso-poi-name">{poi.name}</span>
-                </button>
-              ))}
-          </div>
+              {showPois &&
+                frame &&
+                props.pois.map((poi) => (
+                  <button
+                    key={poi.id}
+                    className="iso-poi"
+                    style={{
+                      left: (rollX(poi.x) - frame.x0) * frame.scale,
+                      top: (poi.y - frame.y0) * frame.scale,
+                    }}
+                    title={POI_TYPES[poi.type].label}
+                    onClick={() => props.onSelectPoi(poi.id)}
+                  >
+                    <span className="iso-poi-dot" style={{ background: POI_TYPES[poi.type].color }} />
+                    <span className="iso-poi-name">{poi.name}</span>
+                  </button>
+                ))}
+            </div>
+          )}
         </div>
 
-        {legend.length > 0 && (
-          <footer className="iso-legend">
-            {legend.map((row) => (
-              <span key={row.name} className="iso-legend-item">
-                <span className="dot" style={{ background: row.color }} />
-                {row.name}
-                <span className="muted small">{row.share.toFixed(0)}%</span>
-              </span>
-            ))}
+        {mix.mix.length > 0 && (
+          <footer className="iso-foot">
+            <BiomeMix mix={mix.mix} whole={mix.total} areas={mix.areas} up />
           </footer>
         )}
       </div>

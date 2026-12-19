@@ -14,7 +14,7 @@ export async function encodeLayerPng(
   height: number,
 ): Promise<Buffer> {
   if (layer.length !== width * height) {
-    throw new Error('Camada com ' + layer.length + ' posicoes para ' + width + 'x' + height)
+    throw new Error('Camada com ' + layer.length + ' posições para ' + width + 'x' + height)
   }
   const raw = Buffer.alloc(width * height * 3)
   for (let i = 0; i < layer.length; i++) {
@@ -35,10 +35,10 @@ export interface PngInfo {
 /** Confere que o buffer e um PNG e devolve as dimensoes. */
 export async function pngInfo(png: Buffer): Promise<PngInfo> {
   if (png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
-    throw new Error('Conteudo nao e um PNG')
+    throw new Error('Conteúdo não é um PNG')
   }
   const meta = await sharp(png).metadata()
-  if (!meta.width || !meta.height) throw new Error('PNG sem dimensoes')
+  if (!meta.width || !meta.height) throw new Error('PNG sem dimensões')
   return { width: meta.width, height: meta.height }
 }
 

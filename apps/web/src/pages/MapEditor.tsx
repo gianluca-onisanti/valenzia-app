@@ -150,6 +150,9 @@ const HYDRO_KEY = 'valenzia:hidrografia'
  */
 type HydroMode = 'detect' | 'save'
 
+/** O recorte de um territorio sem vizinhos (ainda sem pintura). */
+const NO_NEIGHBORS: ReadonlySet<number> = new Set()
+
 export function MapEditorPage() {
   const { bodyId = '' } = useParams()
   const [reloadKey, setReloadKey] = useState(0)
@@ -159,7 +162,7 @@ export function MapEditorPage() {
   if (state.status === 'error') {
     return (
       <Splash
-        title={state.notFound ? 'Mapa nao encontrado' : 'Deu ruim'}
+        title={state.notFound ? 'Mapa não encontrado' : 'Deu ruim'}
         message={state.message}
         back
       />
@@ -176,7 +179,7 @@ export function MapEditorPage() {
 }
 
 const NEW_NAME: Record<TerritoryKind, string> = {
-  country: 'Novo pais',
+  country: 'Novo país',
   sea: 'Nova água',
   zone: 'Nova zona',
 }
@@ -189,8 +192,8 @@ const NEW_COLORS: Record<TerritoryKind, string[]> = {
 
 const NEW_MATERIAL: Record<Phase, { name: string; color: string }> = {
   solid: { name: 'Nova rocha', color: '#9b8466' },
-  liquid: { name: 'Novo liquido', color: '#3f7fa5' },
-  gas: { name: 'Novo gas', color: '#d8c3a0' },
+  liquid: { name: 'Novo líquido', color: '#3f7fa5' },
+  gas: { name: 'Novo gás', color: '#d8c3a0' },
 }
 
 function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) {
@@ -297,6 +300,16 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const [visiblePoiTypes, setVisiblePoiTypes] = useState<Set<PoiType>>(
     () => new Set(POI_TYPE_LIST),
   )
+  const togglePoiType = useCallback(
+    (type: PoiType) =>
+      setVisiblePoiTypes((current) => {
+        const next = new Set(current)
+        if (next.has(type)) next.delete(type)
+        else next.add(type)
+        return next
+      }),
+    [],
+  )
   const [paletteVersion, setPaletteVersion] = useState(0)
   const [territoryStats, setTerritoryStats] = useState<Map<number, SlotStats>>(new Map())
   /** Quem faz fronteira com quem, na camada de territorio (ver slotNeighbors). */
@@ -400,7 +413,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (sujeira > 0) partes.push('Limpei ' + sujeira + ' pixels soltos das camadas')
       if (orfas > 0) {
         const px = [...t.orphans.values(), ...b.orphans.values()].reduce((a, c) => a + c, 0)
-        partes.push(orfas + ' area(s) pintada(s) sem ficha (' + px + ' px) -- recrie a entidade ou apague')
+        partes.push(orfas + ' área(s) pintada(s) sem ficha (' + px + ' px) -- recrie a entidade ou apague')
       }
       return { note: partes.length ? partes.join('. ') : null, changed: sujeira > 0 }
     }
@@ -415,9 +428,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         const restaurar =
           atual ||
           confirm(
-            'Ha um rascunho deste mapa no navegador, feito sobre uma versao mais antiga ' +
+            'Há um rascunho deste mapa no navegador, feito sobre uma versão mais antiga ' +
               'do que a salva no servidor.\n\nOK restaura o rascunho (e salvar vai pedir ' +
-              'para sobrescrever). Cancelar descarta o rascunho e fica com a versao do servidor.',
+              'para sobrescrever). Cancelar descarta o rascunho e fica com a versão do servidor.',
           )
         if (restaurar) {
           try {
@@ -1403,7 +1416,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           setConflict(true)
           setStatus(null)
         } else {
-          setStatus('Nao consegui salvar: ' + (err as Error).message)
+          setStatus('Não consegui salvar: ' + (err as Error).message)
         }
       } finally {
         setBusy(false)
@@ -1435,7 +1448,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       downloadBlob(terrain, prefix + 'terrain.png')
       downloadBlob(territory, prefix + 'territory.png')
       downloadBlob(biome, prefix + 'biome.png')
-      setStatus('Exportado: world.json + as tres camadas')
+      setStatus('Exportado: world.json + as três camadas')
     } finally {
       setBusy(false)
     }
@@ -1449,9 +1462,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         touch(parsed)
         setSelection(null)
         setPaletteVersion((v) => v + 1)
-        setStatus('Importado: ' + file.name + ' (as camadas pintadas nao mudaram)')
+        setStatus('Importado: ' + file.name + ' (as camadas pintadas não mudaram)')
       } catch {
-        setStatus('Arquivo invalido')
+        setStatus('Arquivo inválido')
       }
     },
     [world.materials, touch],
@@ -1501,7 +1514,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         settings,
         ...(elevation ? { elevation: elevation.slice() } : {}),
       }
-      setReliefProgress(reuse ? 'Calculando o clima' : 'Comecando')
+      setReliefProgress(reuse ? 'Calculando o clima' : 'Começando')
       const started = performance.now()
       const result = await reliefRunner.run(req, setReliefProgress)
       setReliefProgress(null)
@@ -1608,8 +1621,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     setView((v) => (v.mode === 'politica' ? { ...v, mode: 'mista' } : v))
     setStatus(
       result.added.length +
-        ' areas de bioma aplicadas' +
-        (result.removed.length ? ' (' + result.removed.length + ' automaticas de antes sairam)' : ''),
+        ' áreas de bioma aplicadas' +
+        (result.removed.length ? ' (' + result.removed.length + ' automáticas de antes sairam)' : ''),
     )
   }, [suggestion, world, layers, base, touch, pushHistory, scheduleStats])
 
@@ -1651,12 +1664,16 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overlay])
 
-  // A ficha do ponto mostra o clima do lugar: com altitude e sem clima ainda
-  // (corpo recem-aberto), o clima e calculado no worker na primeira ficha.
+  // O clima nao e guardado: com altitude, ele e calculado no worker assim que
+  // o corpo abre (~2 s, sem travar a tela), para o hover e a ficha do ponto
+  // mostrarem temperatura e chuva em qualquer modo. Uma tentativa por
+  // abertura; gerar o relevo de novo refaz o clima por conta propria.
+  const climateAsked = useRef(false)
   useEffect(() => {
-    if (selection?.kind !== 'poi' || climate || reliefProgress !== null || !elevationRef.current) return
+    if (loading || climate || climateAsked.current || reliefProgress !== null || !elevationRef.current) return
+    climateAsked.current = true
     void runRelief(reliefSettings, true)
-  }, [selection, climate, reliefProgress, runRelief, reliefSettings])
+  }, [loading, climate, reliefProgress, runRelief, reliefSettings])
   const placeClimate = useMemo(() => {
     if (!hasElevation) return null
     return (x: number, y: number): string | null => {
@@ -1667,6 +1684,23 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     }
   }, [hasElevation, climate, base, layers])
 
+  /**
+   * Altitude e clima do pixel: "1.032 m · 19 °C · 510 mm/ano · sotavento".
+   * Sem clima ainda (calculando), so a altitude; sem relevo gerado, nada.
+   */
+  const climateHover = useCallback(
+    (x: number, y: number): string | null => {
+      if (climate) return describeClimate(climate, x, y)
+      const elevation = elevationRef.current
+      if (!elevation) return null
+      const h = elevation[y * base.width + x] - ELEVATION_OFFSET
+      return h >= 0
+        ? Math.round(h).toLocaleString('pt-BR') + ' m'
+        : Math.round(-h).toLocaleString('pt-BR') + ' m de fundo'
+    },
+    [base.width, climate],
+  )
+
   /** A leitura do hover no modo Relevo: marca, altitude, clima e bioma sugerido. */
   const reliefHover = useCallback(
     (x: number, y: number): string | null => {
@@ -1674,23 +1708,33 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       const parts: string[] = []
       const mark = reliefInfoOf(layers.relief[i])
       if (mark) parts.push(mark.label)
-      if (climate) parts.push(describeClimate(climate, x, y))
-      else if (elevationRef.current) {
-        const h = elevationRef.current[i] - ELEVATION_OFFSET
-        parts.push(Math.round(h).toLocaleString('pt-BR') + ' m')
-      }
+      const here = climateHover(x, y)
+      if (here) parts.push(here)
       const s = suggestion?.pixels[i] ?? 0
       if (s) parts.push(BIOMES[SUGGESTED_TYPES[s - 1]].label)
       return parts.length ? parts.join(' · ') : null
     },
-    [base.width, layers, climate, suggestion],
+    [base.width, layers, climateHover, suggestion],
+  )
+
+  /** A leitura do hover no globo: o mesmo que o mapa plano mostra. */
+  const globeHover = useCallback(
+    (x: number, y: number): string | null => {
+      if (reliefMode) return reliefHover(x, y)
+      const i = y * base.width + x
+      const t = layers.territory[i] ? world.territories.find((e) => e.slot === layers.territory[i]) : undefined
+      const b = layers.biome[i] ? world.biomes.find((e) => e.slot === layers.biome[i]) : undefined
+      const here = climateHover(x, y) ?? world.materials.find((m) => m.code === base.terrain[i])?.name
+      return [t?.name, b?.name, here].filter(Boolean).join(' · ') || null
+    },
+    [reliefMode, reliefHover, climateHover, base, layers, world],
   )
 
   /* ------------------------------------------------------------- teclado */
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable) return
       if (settingsOpen || reprojectOpen) return
       // Com o recorte aberto, o teclado e so dele: trocar de ferramenta por
       // tras do modal deixaria o usuario pintando sem ver.
@@ -1904,6 +1948,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         canShadeRelief={hasElevation}
         showPois={showPois}
         onTogglePois={() => setShowPois((v) => !v)}
+        visiblePoiTypes={visiblePoiTypes}
+        onTogglePoiType={togglePoiType}
+        onSetPoiTypes={(types) => setVisiblePoiTypes(new Set(types))}
         erasing={erasing}
         onToggleErasing={() => setErasing((v) => !v)}
         globe={globe}
@@ -1926,8 +1973,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       {conflict && (
         <div className="banner banner--warn">
           <span>
-            Este mapa foi salvo em outro lugar depois que voce o abriu. Salvar daqui
-            sobrescreve a outra versao.
+            Este mapa foi salvo em outro lugar depois que você o abriu. Salvar daqui
+            sobrescreve a outra versão.
           </span>
           <button className="chip" disabled={busy} onClick={() => void save(true)}>
             Sobrescrever com o meu
@@ -1936,7 +1983,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             className="chip"
             disabled={busy}
             onClick={async () => {
-              if (!confirm('Descartar as suas alteracoes e abrir a versao do servidor?')) return
+              if (!confirm('Descartar as suas alterações e abrir a versão do servidor?')) return
               await clearDraft(meta.id)
               onReload()
             }}
@@ -1985,6 +2032,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           relief={layers.relief}
           overlay={overlay}
           hoverInfo={reliefMode ? reliefHover : undefined}
+          hoverClimate={climateHover}
         />
 
         {globe && (
@@ -1994,8 +2042,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
               if (
                 dirty &&
                 !confirm(
-                  'Ha alteracoes nao salvas neste mapa. O rascunho fica guardado no navegador, ' +
-                    'mas o melhor e salvar antes. Ir mesmo assim?',
+                  'Há alterações não salvas neste mapa. O rascunho fica guardado no navegador, ' +
+                    'mas o melhor é salvar antes. Ir mesmo assim?',
                 )
               ) {
                 return
@@ -2014,6 +2062,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             selectedSlot={selection?.kind === 'territory' ? selection.slot : null}
             // O painel fica a vista ao lado do globo: a ficha abre ali mesmo.
             onSelectPoi={(id) => setSelection({ kind: 'poi', id })}
+            hoverInfo={globeHover}
             onClose={() => setGlobe(false)}
             editing={editing}
             tool={tool}
@@ -2116,15 +2165,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onDeleteMaterial={deleteMaterial}
           placingPoi={placingPoi}
           onPlacingPoi={armPoi}
-          visiblePoiTypes={visiblePoiTypes}
-          onTogglePoiType={(type) =>
-            setVisiblePoiTypes((current) => {
-              const next = new Set(current)
-              if (next.has(type)) next.delete(type)
-              else next.add(type)
-              return next
-            })
-          }
+
         />
         )}
       </div>
@@ -2139,6 +2180,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           ground={mapRef.current?.ground() ?? null}
           km2={isolatedStats.km2}
           entity={isolatedEntity}
+          territories={world.territories}
+          neighbors={territoryNeighbors.get(isolatedEntity.slot) ?? NO_NEIGHBORS}
           biomes={world.biomes}
           pois={isolatedPois}
           onClose={() => setIsolated(null)}

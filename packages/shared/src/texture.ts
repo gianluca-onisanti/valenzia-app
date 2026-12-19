@@ -86,7 +86,7 @@ export const PATTERN_IDS = ['liso', 'ruido', 'faixas', 'crateras'] as const
 
 export const PATTERN_LABELS: Record<TextureSpec['pattern'], string> = {
   liso: 'Liso',
-  ruido: 'Ruido',
+  ruido: 'Ruído',
   faixas: 'Faixas',
   crateras: 'Crateras',
 }

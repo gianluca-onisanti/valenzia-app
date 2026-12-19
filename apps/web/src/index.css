@@ -350,6 +350,67 @@ kbd {
   color: var(--muted);
 }
 
+/* Submenu (Pontos > tipos): abre para a esquerda, que o menu ja esta no canto. */
+.menu-sub {
+  position: relative;
+}
+
+.menu-sub-row {
+  display: flex;
+  align-items: center;
+  border-radius: 5px;
+}
+
+.menu-sub.open .menu-sub-row {
+  background: var(--chrome-3);
+}
+
+.menu-sub-row .menu-toggle {
+  flex: 1;
+}
+
+.menu-sub-row .menu-toggle:hover {
+  background: none;
+}
+
+.menu .menu-sub-arrow {
+  width: auto;
+  padding: 4px 10px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.menu-note {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.menu--sub {
+  top: -6px;
+  /* Encosta no menu (sem vao), para o mouse passar de um ao outro sem fechar. */
+  right: calc(100% - 2px);
+  min-width: 190px;
+}
+
+.menu-label {
+  padding: 5px 9px 3px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.menu-sub-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.menu-sub-actions button {
+  justify-content: center;
+}
+
 /* -------------------------------------------------- dock de ferramentas */
 
 .dock {
@@ -601,6 +662,180 @@ kbd {
   gap: 8px;
 }
 
+/* O voltar encolhe (com reticencias) antes do tipo e da area no canto. */
+.detail-top .back {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.back-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Tipo e area no canto direito, junto do olhinho: o cabecalho fica enxuto. */
+.detail-meta {
+  margin-left: auto;
+  margin-bottom: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: right;
+}
+
+.detail-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.detail-title .swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.detail-title .title-text {
+  margin: 0;
+}
+
+/* Campos e barra de biomas: fixos acima das abas, sem empurrar as listas
+   para fora da tela (no maximo metade do painel, com rolagem propria). */
+.detail-fixed {
+  flex-shrink: 0;
+  max-height: 45%;
+  overflow-y: auto;
+  padding: 12px 16px 12px;
+}
+
+.detail-fixed:empty {
+  display: none;
+}
+
+.detail-fixed .field:last-child {
+  margin-bottom: 0;
+}
+
+.detail-fixed .field + .biome-mix {
+  margin-top: 4px;
+}
+
+.detail-tabs {
+  border-top: 1px solid var(--line);
+}
+
+.detail-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.detail-tabs .badge {
+  font-size: 10.5px;
+  padding: 0 6px;
+}
+
+.detail-tabs button.active .badge {
+  background: rgba(232, 185, 100, 0.18);
+  color: var(--accent);
+}
+
+.detail-tab-body {
+  padding-top: 10px;
+}
+
+/* O filtro da aba gruda no alto do corpo da aba (que tem 10px de respiro). */
+.detail-tab-body .filter-bar {
+  top: -10px;
+  margin-top: -10px;
+}
+
+.detail-foot {
+  flex-shrink: 0;
+  padding: 0 16px 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* O governo, pequeno e sem rotulo, logo abaixo do nome do pais. */
+.detail-gov {
+  margin: 3px 0 0 23px;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Historia aberta: o bloco fixo cresce e rola no lugar das abas. */
+.detail-fixed--story {
+  flex: 1 1 auto;
+  max-height: none;
+}
+
+/* Abas inativas enquanto a historia esta aberta: clicar fecha a historia. */
+.detail-tabs--off button {
+  opacity: 0.45;
+}
+
+.detail-tabs--off button:hover {
+  opacity: 0.8;
+}
+
+/* Historia: duas linhas, com o "ver mais" por cima do fim da segunda. */
+.story {
+  position: relative;
+}
+
+.story-text {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.story--open .story-text {
+  display: block;
+  overflow: visible;
+}
+
+.story .story-more {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.story .story-more:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.story .story-more:not(.story-more--inline) {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  line-height: 1.45;
+  padding-left: 28px;
+  background: linear-gradient(to right, transparent, var(--chrome) 26px);
+}
+
+.field-text--clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  cursor: pointer;
+}
+
 /* Os botoes da ponta direita (novo, ver isolado), lado a lado. */
 .detail-actions {
   display: flex;
@@ -784,40 +1019,152 @@ kbd {
   letter-spacing: 0.06em;
 }
 
-/* Busca e ordem das listas longas (paises, pontos). */
-.list-search {
-  position: relative;
-  margin: 10px 0 8px;
+/* Filtros das listas: um botao que abre um popover (ListFilters.tsx). */
+.filter-bar {
+  position: sticky;
+  top: -14px;
+  z-index: 5;
+  margin: 10px -16px 8px;
+  padding: 8px 16px;
+  background: var(--chrome);
 }
 
-.list-search input {
-  width: 100%;
+.filter-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.panel .filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+
+.filter-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.panel .filter-button--on,
+.panel .filter-button.open {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.filter-count {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 999px;
+  min-width: 17px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+
+.filter-total {
+  flex: 1;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.panel .filter-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(232, 185, 100, 0.12);
+  border-color: rgba(232, 185, 100, 0.45);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-tag span {
+  color: var(--muted);
+}
+
+.panel .filter-tag--clear {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  text-decoration: underline;
+}
+
+.filter-pop {
+  position: absolute;
+  top: calc(100% - 2px);
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 12px;
   background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.filter-field > span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.filter-field input,
+.panel .filter-field select {
+  width: 100%;
+  background: var(--chrome);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 7px 9px;
 }
 
-.list-search input:focus {
+.filter-field input:focus,
+.filter-field select:focus {
   outline: none;
   border-color: var(--accent);
 }
 
-.list-search span {
-  position: absolute;
-  right: 30px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.list-sort {
+.filter-field .chips,
+.filter-sorts {
   display: flex;
-  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
-.list-sort button {
-  flex: 1;
+.filter-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .list {
@@ -921,10 +1268,6 @@ kbd {
   color: var(--accent-ink);
 }
 
-.chip.filter:not(.active) {
-  opacity: 0.4;
-}
-
 .chips--add {
   margin-top: 8px;
 }
@@ -1025,7 +1368,7 @@ code {
   flex: 1;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: 0;
   overflow: hidden;
   background-color: #0e151c;
   background-image:
@@ -1040,6 +1383,10 @@ code {
 .iso-frame {
   position: relative;
   transition: opacity 0.15s;
+}
+
+/* Isolado: a peca solta sobre o xadrez, com sombra (o jeito de antes). */
+.iso-frame--isolado {
   filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.55));
 }
 
@@ -1085,19 +1432,14 @@ code {
   text-decoration: underline;
 }
 
-.iso-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  padding: 9px 14px;
+/* O rodape do recorte: so a barra de biomas, a legenda abre para cima. */
+.iso-foot {
+  padding: 9px 14px 11px;
   border-top: 1px solid var(--line);
-  font-size: 12px;
 }
 
-.iso-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.iso-foot .biome-mix {
+  max-width: 560px;
 }
 
 .iso-head .chip:disabled,
@@ -1383,18 +1725,6 @@ code {
   flex-shrink: 0;
 }
 
-.biome-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 10px 0 0;
-}
-
-.biome-filter select {
-  flex: 1;
-  min-width: 0;
-}
-
 .mix-bar {
   display: flex;
   height: 10px;
@@ -1411,6 +1741,80 @@ code {
 
 .mix-bar .mix-bar-rest {
   background: var(--chrome-2);
+}
+
+/* "Outros": os tipos pequenos juntos, em faixas cinza. */
+.mix-bar .mix-bar-others {
+  background: repeating-linear-gradient(
+    -45deg,
+    #6f7b86 0 3px,
+    #4d5761 3px 6px
+  );
+}
+
+/* A barra de biomas com a legenda recolhida (BiomeMix.tsx). */
+.biome-mix {
+  position: relative;
+  margin-top: 2px;
+}
+
+.biome-mix-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.biome-mix-head .section-title {
+  margin: 0;
+}
+
+.biome-mix .biome-mix-toggle {
+  padding: 2px 9px;
+  font-size: 11.5px;
+}
+
+.biome-mix-pop {
+  position: fixed;
+  z-index: 60;
+  width: 280px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+}
+
+.biome-mix-pop ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.biome-mix-pop li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0;
+}
+
+.biome-mix-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.biome-mix-pop p {
+  margin: 6px 0 0;
+}
+
+.mix-dot-rest {
+  background: var(--chrome-3);
 }
 
 .mix-legend {
@@ -1561,4 +1965,191 @@ code {
 .chart-bar {
   stroke: var(--muted);
   stroke-width: 1.5;
+}
+
+/* ---------------------------------------------------------------- mencoes */
+
+/* Na leitura: link para o lugar, com previa no hover. */
+.mention {
+  color: #9fc6ec;
+  text-decoration: none;
+  border-bottom: 1px dotted rgba(159, 198, 236, 0.55);
+  cursor: pointer;
+}
+
+.mention:hover {
+  color: #c4ddf5;
+  border-bottom-style: solid;
+}
+
+.mention--gone {
+  color: var(--muted);
+  text-decoration: line-through;
+  border-bottom: none;
+  cursor: help;
+}
+
+/* O editor: parece o textarea, e cada mencao e um bloco inteiro. */
+.mention-editor {
+  width: 100%;
+  min-height: 132px;
+  background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+  cursor: text;
+}
+
+.mention-editor:focus {
+  border-color: var(--accent);
+}
+
+.mention-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.mention-chip {
+  border-bottom: none;
+  background: rgba(159, 198, 236, 0.14);
+  border-radius: 4px;
+  padding: 0 3px;
+  cursor: default;
+  user-select: all;
+}
+
+.mention-tip {
+  margin: 5px 0 0;
+}
+
+.mention-tip kbd {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--chrome-3);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+/* O menu do "@", junto do cursor. */
+.mention-menu {
+  position: fixed;
+  z-index: 80;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 4px 0 6px;
+  font-size: 12.5px;
+}
+
+.mention-menu-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+
+.mention-menu-head .muted {
+  font-weight: 400;
+}
+
+.mention-menu-label {
+  padding: 7px 10px 3px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: none;
+  color: var(--text);
+  text-align: left;
+  padding: 5px 10px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.mention-option.active {
+  background: var(--chrome-3);
+}
+
+.mention-option .dot {
+  flex: none;
+}
+
+.mention-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-menu-more,
+.mention-menu-empty {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* A previa do lugar mencionado. */
+.mention-card {
+  position: fixed;
+  z-index: 85;
+  background: var(--chrome-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.mention-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.mention-card-head .swatch {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.mention-card-sub {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.mention-card-line {
+  margin-top: 4px;
+}
+
+.mention-card-text {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
 }

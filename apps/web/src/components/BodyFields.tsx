@@ -67,7 +67,7 @@ export function BodyFields({
       </label>
 
       <label className="form-field">
-        <span>Diametro (km)</span>
+        <span>Diâmetro (km)</span>
         <input
           type="number"
           min={0.001}
@@ -82,17 +82,17 @@ export function BodyFields({
         />
         <small className="muted">
           {value.radiusKm > 0
-            ? 'Raio ' + formatKmExact(value.radiusKm) + ' · superficie ' +
+            ? 'Raio ' + formatKmExact(value.radiusKm) + ' · superfície ' +
               formatKm2(sphereAreaKm2(value.radiusKm)) + ' · ' +
               ratio.toFixed(2).replace('.', ',') + 'x a Terra'
-            : 'A Terra tem ' + formatKm(EARTH_RADIUS_KM * 2) + ' de diametro'}
+            : 'A Terra tem ' + formatKm(EARTH_RADIUS_KM * 2) + ' de diâmetro'}
         </small>
         <div className="chips">
           {[
             { name: 'Lua', km: 1737 },
             { name: 'Marte', km: 3390 },
             { name: 'Terra', km: EARTH_RADIUS_KM },
-            { name: 'Jupiter', km: 69911 },
+            { name: 'Júpiter', km: 69911 },
           ].map((p) => (
             <button key={p.km} type="button" className="chip" onClick={() => set({ radiusKm: p.km })}>
               {p.name} ({NUM.format(p.km * 2)})
@@ -102,13 +102,13 @@ export function BodyFields({
       </label>
 
       <label className="form-field">
-        <span>Orbita</span>
+        <span>Órbita</span>
         <select
           value={value.parentId ?? ''}
           disabled={hasMoons}
           onChange={(e) => set({ parentId: e.target.value || null })}
         >
-          <option value="">Nada: e um planeta</option>
+          <option value="">Nada: é um planeta</option>
           {candidates.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} (vira lua dele)
@@ -124,12 +124,12 @@ export function BodyFields({
       </label>
 
       <label className="form-field form-field--wide">
-        <span>Descricao</span>
+        <span>Descrição</span>
         <textarea
           rows={3}
           value={value.description}
           onChange={(e) => set({ description: e.target.value })}
-          placeholder="Clima, historia, quem vive la..."
+          placeholder="Clima, história, quem vive lá..."
         />
       </label>
     </div>

@@ -25,6 +25,7 @@ import {
   type Poi,
   type SaveDocumentInput,
   type Territory,
+  parsePopulation,
 } from '@valenzia/shared'
 import type { Database } from '../db/client'
 import { biomeAreas, bodies, layers, materials, pois, territories } from '../db/schema'
@@ -163,7 +164,7 @@ export async function getDocument(db: Database, id: string): Promise<BodyDocumen
         kind: t.kind,
         color: t.color,
         governo: opt(t.governo),
-        populacao: opt(t.populacao),
+        populacao: parsePopulation(t.populacao),
         descricao: opt(t.descricao),
         labelPos: t.labelX !== null && t.labelY !== null ? [t.labelX, t.labelY] : undefined,
         hydro: (t.hydro ?? undefined) as Territory['hydro'],
@@ -229,14 +230,14 @@ export async function getThumbnail(db: Database, id: string): Promise<Buffer> {
  * mesmo, e um planeta que ja tem luas nao vira lua (seriam luas de lua).
  */
 async function checkParent(db: Executor, bodyId: string | null, parentId: string): Promise<void> {
-  if (bodyId === parentId) throw badRequest('Um corpo nao pode orbitar a si mesmo')
+  if (bodyId === parentId) throw badRequest('Um corpo não pode orbitar a si mesmo')
   const [parent] = await db
     .select({ id: bodies.id, parentId: bodies.parentId })
     .from(bodies)
     .where(eq(bodies.id, parentId))
-  if (!parent) throw badRequest('O corpo escolhido para orbitar nao existe')
+  if (!parent) throw badRequest('O corpo escolhido para orbitar não existe')
   if (parent.parentId) {
-    throw conflict('Esse corpo ja e uma lua: luas nao podem ter luas')
+    throw conflict('Esse corpo já é uma lua: luas não podem ter luas')
   }
   if (bodyId) {
     const [moons] = await db
@@ -245,7 +246,7 @@ async function checkParent(db: Executor, bodyId: string | null, parentId: string
       .where(eq(bodies.parentId, bodyId))
     if ((moons?.n ?? 0) > 0) {
       throw conflict(
-        'Este planeta tem luas. Desvincule as luas dele antes de faze-lo orbitar outro planeta',
+        'Este planeta tem luas. Desvincule as luas dele antes de fazê-lo orbitar outro planeta',
       )
     }
   }
@@ -340,7 +341,7 @@ async function replaceContent(
         kind: t.kind,
         color: t.color,
         governo: t.governo ?? null,
-        populacao: t.populacao ?? null,
+        populacao: t.populacao === undefined ? null : String(t.populacao),
         descricao: t.descricao ?? null,
         labelX: t.labelPos?.[0] ?? null,
         labelY: t.labelPos?.[1] ?? null,
@@ -386,7 +387,7 @@ async function replaceContent(
 export async function createBody(db: Database, input: NewBody): Promise<BodyDocument> {
   await checkLayerSize(input.terrainPng, input.width, input.height, 'de terreno')
   if (input.territoryPng) {
-    await checkLayerSize(input.territoryPng, input.width, input.height, 'de territorio')
+    await checkLayerSize(input.territoryPng, input.width, input.height, 'de território')
   }
   if (input.biomePng) await checkLayerSize(input.biomePng, input.width, input.height, 'de bioma')
 
@@ -499,7 +500,7 @@ export async function saveDocument(
 ): Promise<BodyDocument> {
   const body = await requireBody(db, id)
   await checkLayerSize(files.terrain, body.width, body.height, 'de terreno')
-  await checkLayerSize(files.territory, body.width, body.height, 'de territorio')
+  await checkLayerSize(files.territory, body.width, body.height, 'de território')
   await checkLayerSize(files.biome, body.width, body.height, 'de bioma')
   if (files.relief) await checkLayerSize(files.relief, body.width, body.height, 'de relevo')
   if (files.elevation) await checkLayerSize(files.elevation, body.width, body.height, 'de altitude')
@@ -521,8 +522,8 @@ export async function saveDocument(
       .returning({ id: bodies.id })
     if (updated.length === 0) {
       throw conflict(
-        'Este mapa foi salvo em outro lugar depois que voce o abriu. ' +
-          'Recarregue para ver a versao nova (o seu rascunho fica guardado).',
+        'Este mapa foi salvo em outro lugar depois que você o abriu. ' +
+          'Recarregue para ver a versão nova (o seu rascunho fica guardado).',
       )
     }
     await replaceContent(tx, id, input as Parameters<typeof replaceContent>[2])
@@ -563,10 +564,10 @@ export async function reprojectBody(
 ): Promise<BodyDocument> {
   const doc = await getDocument(db, id)
   if (doc.sourceProjection === 'mercator') {
-    throw conflict('Este corpo ja foi convertido de Mercator. Converter de novo o espremeria outra vez')
+    throw conflict('Este corpo já foi convertido de Mercator. Converter de novo o espremeria outra vez')
   }
   if (doc.revision !== input.expectedRevision) {
-    throw conflict('Este mapa mudou depois que voce o abriu. Recarregue e tente de novo')
+    throw conflict('Este mapa mudou depois que você o abriu. Recarregue e tente de novo')
   }
 
   let materialsOut = doc.materials
@@ -574,7 +575,7 @@ export async function reprojectBody(
   if ('code' in input.cap) {
     capCode = input.cap.code
     if (!doc.materials.some((m) => m.code === capCode)) {
-      throw badRequest('O material escolhido para as calotas nao existe neste corpo')
+      throw badRequest('O material escolhido para as calotas não existe neste corpo')
     }
   } else {
     const wanted = input.cap.material
@@ -674,7 +675,7 @@ export async function reprojectBody(
       .where(and(eq(bodies.id, id), eq(bodies.revision, input.expectedRevision)))
       .returning({ id: bodies.id })
     if (updated.length === 0) {
-      throw conflict('Este mapa mudou depois que voce o abriu. Recarregue e tente de novo')
+      throw conflict('Este mapa mudou depois que você o abriu. Recarregue e tente de novo')
     }
     await replaceContent(tx, id, {
       materials: materialsOut,

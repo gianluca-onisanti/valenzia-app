@@ -53,7 +53,7 @@ export const POI_TYPES: Record<PoiType, PoiTypeInfo> = {
     glyph: <path d="M5 8h3v2h2V8h4v2h2V8h3v11H5zm3 6h8v5H8z" />,
   },
   ruina: {
-    label: 'Ruina',
+    label: 'Ruína',
     color: '#9a8f7d',
     glyph: (
       <>

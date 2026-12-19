@@ -8,6 +8,6 @@ export class HttpError extends Error {
   }
 }
 
-export const notFound = (what: string) => new HttpError(404, what + ' nao encontrado')
+export const notFound = (what: string) => new HttpError(404, what + ' não encontrado')
 export const conflict = (message: string) => new HttpError(409, message)
 export const badRequest = (message: string) => new HttpError(400, message)

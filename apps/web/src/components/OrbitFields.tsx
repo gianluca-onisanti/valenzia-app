@@ -74,7 +74,7 @@ export function OrbitFields({
           min={0.5}
           max={100000}
           step={0.1}
-          aria-label="Duracao do dia, em horas"
+          aria-label="Duração do dia, em horas"
           placeholder={isMoon ? '' : String(DEFAULT_DAY_HOURS)}
           value={rotationHours ?? ''}
           onChange={(e) => {
@@ -133,7 +133,7 @@ export function OrbitFields({
             min={100}
             max={100_000_000}
             step={100}
-            aria-label="Distancia ao planeta, em km"
+            aria-label="Distância ao planeta, em km"
             placeholder="automática"
             value={orbitKm ?? ''}
             onChange={(e) => onOrbit(e.target.value === '' ? null : Number(e.target.value))}
@@ -153,7 +153,7 @@ export function OrbitFields({
           min={Math.log10(minKm)}
           max={Math.log10(maxKm)}
           step={0.001}
-          aria-label="Distancia ao planeta"
+          aria-label="Distância ao planeta"
           value={sliderValue}
           onChange={(e) => onOrbit(roundKm(Math.pow(10, Number(e.target.value))))}
         />
@@ -170,7 +170,7 @@ export function OrbitFields({
             <button
               type="button"
               className="chip"
-              title="A distancia em que uma volta (e o dia de uma lua travada) dura 24 h"
+              title="A distância em que uma volta (e o dia de uma lua travada) dura 24 h"
               onClick={() => onOrbit(roundKm(orbitForPeriodKm(report.planetKg, report.moonKg, 24)))}
             >
               Mês de 24 h
@@ -178,7 +178,7 @@ export function OrbitFields({
             <button
               type="button"
               className="chip"
-              title="A partir daqui a mare ainda nao a teria travado"
+              title="A partir daqui a maré ainda não a teria travado"
               onClick={() => onOrbit(roundKm(report.lockFreeKm))}
             >
               Longe da maré ({formatKm(roundKm(report.lockFreeKm))})
@@ -200,7 +200,7 @@ export function OrbitFields({
             type="button"
             className={locked ? 'active' : ''}
             onClick={() => onRotation(null)}
-            title="Mostra sempre a mesma face ao planeta, como a Lua: o dia dela dura o mes"
+            title="Mostra sempre a mesma face ao planeta, como a Lua: o dia dela dura o mês"
           >
             Travada pela maré
           </button>
@@ -208,7 +208,7 @@ export function OrbitFields({
             type="button"
             className={locked ? '' : 'active'}
             onClick={() => onRotation(rotationHours ?? 24)}
-            title="Gira por conta propria, com o dia que voce escolher"
+            title="Gira por conta própria, com o dia que você escolher"
           >
             Gira livre
           </button>

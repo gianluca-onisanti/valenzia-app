@@ -62,6 +62,8 @@ interface GlobeViewProps {
   /** O pais selecionado: o nome dele nunca some por falta de espaco. */
   selectedSlot: number | null
   onSelectPoi: (id: string) => void
+  /** O que mostrar com o mouse sobre um pixel do mapa: dono, bioma, altitude, clima. */
+  hoverInfo?: (x: number, y: number) => string | null
   /** Clique num corpo do ceu: abre o globo dele. */
   onOpenBody: (id: string) => void
   onClose: () => void
@@ -346,6 +348,7 @@ export function GlobeView(props: GlobeViewProps) {
   const coarseRef = useRef(false)
   /** O texto de longitude e latitude da barra, trocado direto no quadro. */
   const readoutRef = useRef<HTMLSpanElement>(null)
+  const hoverRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     const node = hostRef.current
@@ -1155,7 +1158,7 @@ export function GlobeView(props: GlobeViewProps) {
   useEffect(() => {
     if (!props.editing) return
     const down = (e: KeyboardEvent) => {
-      if (e.key !== ' ' || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return
+      if (e.key !== ' ' || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) || (e.target as HTMLElement).isContentEditable) return
       e.preventDefault()
       spaceRef.current = true
     }
@@ -1210,7 +1213,23 @@ export function GlobeView(props: GlobeViewProps) {
     coarseRef.current = true
   }
 
+  /** Escreve a leitura do lugar debaixo do mouse, sem render do React. */
+  const showHover = (at: [number, number] | null) => {
+    const el = hoverRef.current
+    if (!el) return
+    let text: string | null = null
+    if (at && props.hoverInfo) {
+      const x = Math.min(base.width - 1, Math.max(0, Math.floor(((at[0] + Math.PI) / (Math.PI * 2)) * base.width)))
+      const y = Math.min(base.height - 1, Math.max(0, Math.floor(((Math.PI / 2 - at[1]) / Math.PI) * base.height)))
+      text = props.hoverInfo(x, y)
+    }
+    if (el.textContent !== (text ?? '')) el.textContent = text ?? ''
+    el.style.display = text ? '' : 'none'
+  }
+
   const onPointerMove = (event: React.PointerEvent) => {
+    // Arrastando, o globo gira debaixo do mouse: a leitura espera ele parar.
+    showHover(draggingRef.current?.moved ? null : lonLatAt(event))
     if (props.editing) {
       cursorRef.current = lonLatAt(event)
       dirtyRef.current = true
@@ -1337,8 +1356,8 @@ export function GlobeView(props: GlobeViewProps) {
             className={'chip' + (clouds ? ' active' : '')}
             title={
               props.editing
-                ? 'Nuvens pela agua e pelos ventos (desligadas por padrao ao editar)'
-                : 'Nuvens pela agua e pelos ventos'
+                ? 'Nuvens pela água e pelos ventos (desligadas por padrão ao editar)'
+                : 'Nuvens pela água e pelos ventos'
             }
             onClick={() => setClouds((v) => !v)}
           >
@@ -1361,7 +1380,7 @@ export function GlobeView(props: GlobeViewProps) {
         {companions.length > 0 && (
           <button
             className={'chip' + (showSystem ? ' active' : '')}
-            title={body.parentId ? 'O planeta e as luas irmas' : 'As luas deste planeta'}
+            title={body.parentId ? 'O planeta e as luas irmãs' : 'As luas deste planeta'}
             onClick={() => setShowSystem((v) => !v)}
           >
             Sistema ({companions.length})
@@ -1370,7 +1389,7 @@ export function GlobeView(props: GlobeViewProps) {
         {hasDistances && (
           <button
             className={'chip' + (showChart ? ' active' : '')}
-            title="Mostrar distancias reais: o sistema visto de cima, em escala"
+            title="Mostrar distâncias reais: o sistema visto de cima, em escala"
             onClick={() => setShowChart((v) => !v)}
           >
             Distâncias reais
@@ -1413,6 +1432,7 @@ export function GlobeView(props: GlobeViewProps) {
           if (props.editing) e.preventDefault()
         }}
         onPointerLeave={() => {
+          showHover(null)
           cursorRef.current = null
           dirtyRef.current = true
         }}
@@ -1424,6 +1444,7 @@ export function GlobeView(props: GlobeViewProps) {
         <canvas ref={backRef} style={{ width: size.w, height: size.h }} className="globe-canvas" />
         <div ref={glHostRef} className="globe-gl" />
         <canvas ref={canvasRef} style={{ width: size.w, height: size.h }} className="globe-canvas" />
+        <div ref={hoverRef} className="map-status" style={{ display: 'none' }} />
 
         {/* O halo nao e enfeite: sem ele a borda do disco serrilha. */}
         <div
@@ -1490,8 +1511,8 @@ export function GlobeView(props: GlobeViewProps) {
 
       <p className="globe-foot muted small">
         {props.editing
-          ? 'Pintando na esfera: botao direito ou Espaco + arraste giram, roda aproxima, Ctrl+Z desfaz. Esc volta ao mapa.'
-          : 'Arraste para girar, roda do mouse para aproximar. Clique num corpo do ceu para ir ate ele. Esc volta ao mapa.'}
+          ? 'Pintando na esfera: botão direito ou Espaço + arraste giram, roda aproxima, Ctrl+Z desfaz. Esc volta ao mapa.'
+          : 'Arraste para girar, roda do mouse para aproximar. Clique num corpo do céu para ir até ele. Esc volta ao mapa.'}
       </p>
     </div>
   )

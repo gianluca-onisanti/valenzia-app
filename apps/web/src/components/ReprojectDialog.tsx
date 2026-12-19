@@ -152,17 +152,17 @@ export function ReprojectDialog({
 
         {already ? (
           <p className="muted small">
-            Este corpo ja foi convertido de Mercator. Converter de novo espremeria
+            Este corpo já foi convertido de Mercator. Converter de novo espremeria
             o desenho outra vez.
           </p>
         ) : (
           <>
             <p className="small">
-              Se o mapa foi desenhado como um mapa-mundi plano, ele esta em Mercator:
+              Se o mapa foi desenhado como um mapa-múndi plano, ele está em Mercator:
               as formas valem como desenhadas, e a terra encostada no topo e no fundo
               vira cunha no globo. Convertido, o desenho cobre de {reach}S a {reach}N
               com as formas no lugar, e o que passa disso vira calota polar.
-              O mapa fica com {body.width} x {equirectHeight(body.width)} px, e paises,
+              O mapa fica com {body.width} x {equirectHeight(body.width)} px, e países,
               biomas e pontos acompanham.
             </p>
 
@@ -209,7 +209,7 @@ export function ReprojectDialog({
                     className={mode === 'copy' ? 'active' : ''}
                     onClick={() => setMode('copy')}
                   >
-                    Criar uma copia
+                    Criar uma cópia
                   </button>
                   <button
                     type="button"
@@ -223,19 +223,19 @@ export function ReprojectDialog({
             </div>
             {mode === 'copy' ? (
               <label className="form-field">
-                <span>Nome da copia</span>
+                <span>Nome da cópia</span>
                 <input value={name} onChange={(e) => setName(e.target.value)} />
               </label>
             ) : (
               <p className="muted small">
-                O original deixa de existir: a conversao muda o tamanho do mapa e nao
-                tem desfazer. Na duvida, crie uma copia e compare.
+                O original deixa de existir: a conversão muda o tamanho do mapa e não
+                tem desfazer. Na dúvida, crie uma cópia e compare.
               </p>
             )}
             {dirty && (
               <p className="form-error">
-                Ha alteracoes nao salvas. Salve antes de converter: a conversao parte
-                do que esta gravado.
+                Há alterações não salvas. Salve antes de converter: a conversão parte
+                do que está gravado.
               </p>
             )}
           </>
@@ -255,7 +255,7 @@ export function ReprojectDialog({
               disabled={busy || dirty}
               onClick={apply}
             >
-              {busy ? 'Convertendo...' : mode === 'copy' ? 'Criar copia convertida' : 'Converter este corpo'}
+              {busy ? 'Convertendo...' : mode === 'copy' ? 'Criar cópia convertida' : 'Converter este corpo'}
             </button>
           )}
         </footer>

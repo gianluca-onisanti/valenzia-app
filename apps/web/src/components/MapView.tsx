@@ -175,6 +175,8 @@ interface MapViewProps {
   overlay?: MapOverlay | null
   /** Texto extra do que esta sob o mouse (altitude, clima...), pelo pixel. */
   hoverInfo?: (x: number, y: number) => string | null
+  /** Altitude e clima do pixel, ao lado do dono e do bioma (fora do modo Relevo). */
+  hoverClimate?: (x: number, y: number) => string | null
 }
 
 /**
@@ -243,6 +245,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     relief,
     overlay = null,
     hoverInfo,
+    hoverClimate,
   } = props
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1220,9 +1223,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     const m = materials.find((x) => x.code === code)
     // Com leitura extra (modo Relevo), ela vem primeiro, e so o dono ao lado.
     const extra = hoverInfo?.(px, py) ?? null
-    const parts = (extra ? [extra, t?.name] : [t?.name, b?.name, m?.name]).filter(Boolean)
+    // Fora dele, altitude e clima entram no lugar do material ("Terra", "Mar").
+    const here = extra ? null : (hoverClimate?.(px, py) ?? m?.name)
+    const parts = (extra ? [extra, t?.name] : [t?.name, b?.name, here]).filter(Boolean)
     return parts.length > 0 ? parts.join(' · ') : null
-  }, [cursor, slotAt, territory, biome, world, base, materials, hoverInfo])
+  }, [cursor, slotAt, territory, biome, world, base, materials, hoverInfo, hoverClimate])
 
   const visiblePois = useMemo(
     () => (showPois ? world.pois.filter((p) => visiblePoiTypes.has(p.type)) : []),

@@ -96,7 +96,7 @@ export function ToolDock({
           className="dock-protect"
           role="radiogroup"
           aria-label="Ao passar por cima de vizinhos"
-          title="Ao passar por cima de outro territorio (P alterna)"
+          title="Ao passar por cima de outro território (P alterna)"
         >
           <button
             role="radio"
@@ -105,7 +105,7 @@ export function ToolDock({
             onClick={() => onProtect(false)}
             title={
               protectLayer === 'territory'
-                ? 'Pinta por cima de tudo: bom para criar um estado dentro de um pais'
+                ? 'Pinta por cima de tudo: bom para criar um estado dentro de um país'
                 : 'Pinta por cima de qualquer bioma'
             }
           >
@@ -118,8 +118,8 @@ export function ToolDock({
             onClick={() => onProtect(true)}
             title={
               protectLayer === 'territory'
-                ? 'So pinta onde nao ha pais: a tinta para na fronteira do vizinho'
-                : 'So pinta onde nao ha bioma: a tinta para na borda do vizinho'
+                ? 'Só pinta onde não há país: a tinta para na fronteira do vizinho'
+                : 'Só pinta onde não há bioma: a tinta para na borda do vizinho'
             }
           >
             Preservar
@@ -138,9 +138,9 @@ export function ToolDock({
             (cutTarget === 'biome'
               ? 'biomas'
               : cutTarget === 'relief'
-                ? 'marcas de relevo (voltam a automatico)'
-                : 'territorios (paises, aguas, zonas)') +
-            ': o que for cortado vira area livre'
+                ? 'marcas de relevo (voltam a automático)'
+                : 'territórios (países, águas, zonas)') +
+            ': o que for cortado vira área livre'
           }
         >
           <span className="small muted dock-cut-label">
@@ -151,9 +151,9 @@ export function ToolDock({
             aria-checked={cutMode === 'area'}
             className={cutMode === 'area' ? 'active' : ''}
             onClick={() => onCutMode('area')}
-            title="Desenhe uma volta: o miolo vira area livre"
+            title="Desenhe uma volta: o miolo vira área livre"
           >
-            Area
+            Área
           </button>
           <button
             role="radio"

@@ -147,9 +147,9 @@ export async function extractTerrain(image: Buffer): Promise<Extraction> {
   try {
     meta = await pipeline.metadata()
   } catch {
-    throw badRequest('Nao consegui ler a imagem. Envie PNG, JPG ou WebP.')
+    throw badRequest('Não consegui ler a imagem. Envie PNG, JPG ou WebP.')
   }
-  if (!meta.width || !meta.height) throw badRequest('Imagem sem dimensoes')
+  if (!meta.width || !meta.height) throw badRequest('Imagem sem dimensões')
 
   const resized = meta.width > MAX_MAP_WIDTH || meta.height > MAX_MAP_HEIGHT
   if (resized) {

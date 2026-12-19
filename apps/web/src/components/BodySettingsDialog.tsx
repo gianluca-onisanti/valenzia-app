@@ -93,7 +93,7 @@ export function BodySettingsDialog({
     const aviso = moons.length
       ? '\n\nAs ' + moons.length + ' lua(s) dele viram planetas soltos.'
       : ''
-    if (!confirm('Excluir ' + body.name + ' para sempre? Isto nao tem desfazer.' + aviso)) return
+    if (!confirm('Excluir ' + body.name + ' para sempre? Isto não tem desfazer.' + aviso)) return
     setBusy(true)
     try {
       await api.deleteBody(body.id)
@@ -169,12 +169,12 @@ export function BodySettingsDialog({
         )}
 
         <div className="form-field">
-          <span>Projecao</span>
+          <span>Projeção</span>
           <p className="muted small">
             {body.sourceProjection === 'mercator'
-              ? 'Desenhado em Mercator e ja convertido: as calotas polares sao area nova.'
-              : 'Equirretangular: cada linha do mapa e uma latitude, de polo a polo. ' +
-                'Se o desenho foi feito como um mapa-mundi plano (Mercator), a terra ' +
+              ? 'Desenhado em Mercator e já convertido: as calotas polares são área nova.'
+              : 'Equirretangular: cada linha do mapa é uma latitude, de polo a polo. ' +
+                'Se o desenho foi feito como um mapa-múndi plano (Mercator), a terra ' +
                 'perto do topo e do fundo vira cunha no globo.'}
           </p>
           {body.sourceProjection !== 'mercator' && (
@@ -273,7 +273,7 @@ function GlobeLook({
         <RingPreview spec={value} tilt={tilt} retrograde={retrograde} />
         <div className="ring-fields">
           <label className="form-field">
-            <span>Inclinacao do eixo: {Math.round(tilt)}°</span>
+            <span>Inclinação do eixo: {Math.round(tilt)}°</span>
             <input
               type="range"
               min={0}
@@ -291,13 +291,13 @@ function GlobeLook({
             ))}
           </div>
           <div className="form-field">
-            <span>Rotacao</span>
+            <span>Rotação</span>
             <div className="segmented">
               <button
                 type="button"
                 className={retrograde ? '' : 'active'}
                 onClick={() => onRetrograde(false)}
-                title="Anti-horaria vista do polo norte, como a Terra"
+                title="Anti-horária vista do polo norte, como a Terra"
               >
                 Normal
               </button>
@@ -305,9 +305,9 @@ function GlobeLook({
                 type="button"
                 className={retrograde ? 'active' : ''}
                 onClick={() => onRetrograde(true)}
-                title="Gira ao contrario, como Venus"
+                title="Gira ao contrário, como Vênus"
               >
-                Retrograda
+                Retrógrada
               </button>
             </div>
           </div>
@@ -317,7 +317,7 @@ function GlobeLook({
               checked={value !== null}
               onChange={(e) => onChange(e.target.checked ? DEFAULT_RINGS : null)}
             />
-            <span>Aneis</span>
+            <span>Anéis</span>
           </label>
           {value && (
             <>

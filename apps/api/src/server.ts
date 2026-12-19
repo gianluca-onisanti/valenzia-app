@@ -6,7 +6,7 @@ import { env } from './env'
 async function main() {
   if (env.migrateOnStart) {
     await runMigrations(env.databaseUrl)
-    console.log('Migracoes aplicadas.')
+    console.log('Migrações aplicadas.')
   }
   const { db, sql } = createDb(env.databaseUrl)
   const app = await buildApp({ db, maxUploadBytes: env.maxUploadBytes, logger: true })

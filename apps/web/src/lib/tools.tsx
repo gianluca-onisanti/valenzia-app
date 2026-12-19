@@ -20,7 +20,7 @@ export const TOOLS: ToolInfo[] = [
   {
     id: 'move',
     label: 'Mover',
-    hint: 'So arrasta o mapa. Nada no mundo e alterado',
+    hint: 'Só arrasta o mapa. Nada no mundo é alterado',
     shortcut: 'M',
     icon: (
       <g {...stroke}>
@@ -58,8 +58,8 @@ export const TOOLS: ToolInfo[] = [
   },
   {
     id: 'lasso',
-    label: 'Laco',
-    hint: 'Desenhe uma volta fechada: o miolo vira territorio',
+    label: 'Laço',
+    hint: 'Desenhe uma volta fechada: o miolo vira território',
     shortcut: 'L',
     icon: (
       <g {...stroke}>
@@ -72,7 +72,7 @@ export const TOOLS: ToolInfo[] = [
   {
     id: 'cut',
     label: 'Cortar',
-    hint: 'Solta do dono o que for cortado: a area (ou a racha) vira terra livre',
+    hint: 'Solta do dono o que for cortado: a área (ou a racha) vira terra livre',
     shortcut: 'C',
     icon: (
       <g {...stroke}>
@@ -85,7 +85,7 @@ export const TOOLS: ToolInfo[] = [
   {
     id: 'brush',
     label: 'Pincel',
-    hint: 'Pinta a mao livre. [ e ] mudam o tamanho',
+    hint: 'Pinta a mão livre. [ e ] mudam o tamanho',
     shortcut: 'B',
     icon: (
       <>

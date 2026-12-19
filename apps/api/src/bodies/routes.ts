@@ -211,7 +211,7 @@ export async function bodyRoutes(app: FastifyInstance, opts: { db: Database }) {
     try {
       json = JSON.parse(fields.document)
     } catch {
-      throw badRequest('O campo "document" nao e JSON valido')
+      throw badRequest('O campo "document" não é JSON válido')
     }
     const input = parse(saveDocumentSchema, json)
     for (const kind of LAYER_KINDS) {

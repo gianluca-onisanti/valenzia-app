@@ -237,23 +237,75 @@ ficha de onde se veio.
 **Países, biomas e águas se ligam pela pintura**, como o ponto e o país dele:
 nada é guardado à parte, então repintar uma fronteira já muda as fichas.
 
-- **Ficha do país:** uma barra com a mistura de biomas (passe o mouse para
-  ver cada tipo), a legenda dos tipos com 3% ou mais, e a lista das áreas de
-  bioma dentro dele, da maior para a menor; também as águas que o banham.
+- **Ficha do país (ou da água, ou da zona):** em cima, fixo, o nome, com o
+  tipo, a área e (no país) a **população** no canto direito, junto do olho;
+  o **governo** vem pequeno, sem rótulo, logo abaixo do nome. Depois, a
+  **História** do país (numa água ou zona, a Descrição): duas linhas e um
+  **ver mais** no fim da segunda. Aberta, o texto inteiro toma o espaço das
+  abas, que ficam apagadas; clicar numa aba (ou em **ver menos**) fecha. No
+  país, ainda vem a **barra de
+  biomas**. A barra mostra quantas áreas e quantos tipos há. Com mais de 7
+  tipos, os pequenos (menos de 3%) se juntam num "Outros" listrado, e a
+  **Legenda** (botão ao lado) abre num popover com todos os tipos.
+  Embaixo, em **abas**: **Biomas** (as áreas, da maior para a menor),
+  **Banhado por** e **Pontos**; numa água, **Banha** (ou "Às margens"),
+  **Liga-se a** e **Pontos**. Só a aba rola: o cabeçalho e a barra ficam à
+  vista. A aba escolhida fica ao ir para outra ficha e voltar. Editando, o
+  Excluir fica num rodapé fixo.
+- **Menções na História:** editando, `@` abre um menu com o que tem a ver
+  com o lugar (pontos e biomas do país, águas que o banham, países
+  vizinhos); `@@` procura no mapa todo (países, águas, zonas, pontos e
+  biomas de qualquer lugar). Digitar depois do `@` filtra; setas e Enter
+  escolhem; Esc fecha. A menção vira um bloco que apaga inteiro, e copiar e
+  colar dentro do campo mantém as menções. No texto, fica gravada como
+  `@[Nome](t:id)` (t = território, b = bioma, p = ponto): presa ao id, então
+  renomear não quebra e a ficha mostra o nome atual; se o lugar for
+  excluído, o nome gravado aparece riscado. Na leitura, cada menção é um
+  link que abre a ficha (o voltar retorna ao país) e, com o mouse parado
+  em cima, mostra uma prévia: tipo, área, governo e população, o país onde
+  o bioma fica, o clima do ponto e o começo do texto dele.
+- **População:** no banco continua texto; no app é número inteiro. O campo
+  aceita só dígitos e mostra os pontos ("1.234.567"); no canto da ficha sai
+  curto ("300.000 hab.", "14,3 mi hab."). Países ordenam por **Mais
+  populoso** e **Menos populoso** (na lista e na aba Banha de uma água);
+  quem não tem o número vai para o fim nos dois sentidos.
+- **Filtros dentro da ficha:** cada aba tem o seu botão **Filtros**, como
+  as listas: Biomas (nome ou tipo, tipo ou grupo, origem; Maior, Menor,
+  A–Z, Recente), águas (nome, tipo; Maior, A–Z, Tipo), países de uma água
+  (nome; A–Z, Maior) e Pontos (nome, tipo; Tipo, A–Z, Recente). Cada
+  território guarda os filtros das suas abas, mesmo indo a uma ficha de
+  bioma e voltando.
 - **Ficha do bioma:** em que país ele fica (ou em quais, com quanto em cada
   um, se foi pintado à mão atravessando fronteira).
 - **Ficha da água:** os países banhados (ou "às margens", num lago ou rio)
   e as outras águas com que ela se liga.
-- **Aba Biomas:** filtro por **país** (ou "fora de qualquer país"), busca
-  pelo nome, pelo tipo ou pelo país, e a ordem de sempre. Em "Todos", cada
-  linha mostra o país do bioma; filtrando, a fatia do país que ele ocupa.
-  O filtro fica até se trocar, mesmo indo e voltando de uma ficha.
+- **Aba Biomas:** em "Todos", cada linha mostra o país do bioma; filtrando
+  por país, a fatia do país que ele ocupa.
 
-Com 8 itens ou mais, a lista ganha **busca** e **ordem**:
-- a busca ignora acentos ("ozeria" acha Ozéria) e o Esc limpa o campo;
-- a ordem pode ser Maior (padrão), A–Z ou Recente, e fica lembrada no
-  navegador;
-- na aba Pontos, a busca também acha os pontos pelo país em que estão.
+**Filtros das listas.** Cada aba tem um botão **Filtros** no topo da lista
+(fica preso no alto ao rolar). Ele abre um popover com a busca por nome, os
+filtros de dados daquela aba e a ordem:
+
+| Aba | Filtros | Ordem |
+|---|---|---|
+| Países, Zonas | situação (pintados / sem pintura), faz fronteira com | Maior, Menor, A–Z, Recente |
+| Águas | situação, tipo (oceano, golfo, lago, rio...), banha ou encosta em | Maior, Menor, A–Z, Recente |
+| Biomas | país (ou fora de qualquer país), tipo ou grupo de tipos, origem (à mão / automáticos) | Maior, Menor, A–Z, Recente |
+| Pontos | tipo (vários de uma vez), país | A–Z, País, Tipo, Recente |
+| Terreno | fase (sólido, líquido, gasoso) | Maior, A–Z, Ordem de criação |
+
+- A busca ignora acentos ("ozeria" acha Ozéria); em Biomas ela também acha
+  pelo tipo e pelo país, e em Pontos, pelo país do ponto.
+- Os filtros ligados viram etiquetas abaixo do botão, cada uma com seu ×, e
+  o botão mostra quantos estão ligados. Ao lado, "12 de 92" e a ordem atual.
+- Cada aba guarda os seus filtros, mesmo indo e voltando de uma ficha ou
+  trocando de aba. A ordem de cada aba fica lembrada no navegador.
+- Só aparecem as opções que existem no corpo: o tipo "Fiorde" só entra no
+  filtro se houver um fiorde.
+
+**Quais pontos aparecem no mapa** fica nos três pontinhos: **Pontos** liga e
+desliga todos, e a seta (ou passar o mouse) abre o submenu com cada tipo,
+mais Todos e Nenhum. Com algum tipo escondido, o item mostra "8 de 9".
 
 Na aba **Terreno**, escolher um material arma a ferramenta com ele e abre o
 editor de nome, cor, fase e **textura**: liso, ruído, faixas (para gás) ou
@@ -343,8 +395,15 @@ vertical nada muda: em cima e embaixo ficam os polos.
 
 `1` Biomas (a visão padrão, no mapa e no globo), `2` Política, `3` Mista (o
 bioma em hachura sobre a cor do país).
-Na ficha de um território, o botão de olho abre o **recorte isolado**, com
-exportação em PNG e SVG. Um território que passa pela emenda lateral do mapa
+Na ficha de um território, o botão de olho abre o **recorte**, em dois
+jeitos (a escolha fica lembrada): **Isolado**, só o território, solto sobre
+o xadrez, como sai no PNG; e **Mapeado**, o território grande, com as
+cores da visão escolhida, num pedaço do mapa que enche a tela. Em volta, os países vizinhos aparecem em cinza (só as
+fronteiras, sem a cor deles); na visão Biomas ou Mista, os biomas vizinhos
+viram tons de cinza (o tom sai do brilho da cor, sem dizer o tipo). As
+águas que banham o território ficam com a cor delas; as outras, apagadas.
+No rodapé, a mesma barra de biomas da ficha, com a legenda. A exportação em
+PNG e SVG leva só o território, sem o entorno. Um território que passa pela emenda lateral do mapa
 (metade colada na borda esquerda, metade na direita) aparece junto no
 recorte, como no globo: o mapa é "girado" para começar no maior vão vazio
 entre os pedaços. Isso só acontece quando o desenho fica bem mais estreito
@@ -695,6 +754,11 @@ torna manual.
 **Fora do modo Relevo:**
 
 - **Sombrear relevo** (menu "Mais opções") dá sombra às encostas nas vistas normais.
+- Passar o mouse, **no mapa e no globo**, em qualquer vista e mesmo sem
+  editar, mostra o dono, o bioma, a altitude e o clima do lugar:
+  "Calaveria · Estepe de Brutestona · 1.097 m · 14 °C · 220 mm/ano". O
+  clima não é guardado: ele é calculado ao abrir o corpo (uns 2 a 3 s, sem
+  travar a tela). Até ficar pronto, só aparece a altitude.
 - A ficha de um **ponto** ganha uma linha de clima, por exemplo "Planalto a
   1.100 m, a sotavento: frio e seco (12 °C, 600 mm/ano)". É o caso da
   cidade no planalto atrás da serra.

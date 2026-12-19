@@ -14,17 +14,17 @@ import { SHADE_ONE, shadeAt, zScaleFor } from './hillshade'
 export type ReliefView = 'marcas' | 'altitude' | 'temperatura' | 'chuva' | 'vento' | 'biomas' | 'sombra'
 
 export const RELIEF_VIEWS: { id: ReliefView; label: string; hint: string; needs: 'none' | 'elevation' | 'climate' }[] = [
-  { id: 'marcas', label: 'Marcas', hint: 'O que voce marcou em cada regiao', needs: 'none' },
+  { id: 'marcas', label: 'Marcas', hint: 'O que você marcou em cada região', needs: 'none' },
   {
     id: 'altitude',
     label: 'Altitude',
-    hint: 'Cores por altitude, sombra das encostas e curvas de nivel a cada 500 m',
+    hint: 'Cores por altitude, sombra das encostas e curvas de nível a cada 500 m',
     needs: 'elevation',
   },
-  { id: 'temperatura', label: 'Temperatura', hint: 'Temperatura media do ano', needs: 'climate' },
+  { id: 'temperatura', label: 'Temperatura', hint: 'Temperatura média do ano', needs: 'climate' },
   { id: 'chuva', label: 'Chuva', hint: 'Chuva por ano: barlavento e sombra de chuva', needs: 'climate' },
   { id: 'vento', label: 'Vento', hint: 'De onde o vento sopra', needs: 'climate' },
-  { id: 'biomas', label: 'Biomas', hint: 'A vegetacao que o clima e o relevo sugerem', needs: 'climate' },
+  { id: 'biomas', label: 'Biomas', hint: 'A vegetação que o clima e o relevo sugerem', needs: 'climate' },
 ]
 
 /** O que o desenho le. Tudo e lido na hora de pintar: a pincelada muda no lugar. */
