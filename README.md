@@ -264,6 +264,33 @@ nada é guardado à parte, então repintar uma fronteira já muda as fichas.
   link que abre a ficha (o voltar retorna ao país) e, com o mouse parado
   em cima, mostra uma prévia: tipo, área, governo e população, o país onde
   o bioma fica, o clima do ponto e o começo do texto dele.
+- **Menções nas descrições de biomas e pontos:** o mesmo editor, com o `@`
+  sugerindo o que é de cada um. No **bioma**: o país (ou países) onde fica,
+  os pontos dentro dele, os biomas vizinhos (que encostam), as águas que o
+  tocam e os biomas próximos, com a distância. No **ponto**: onde fica
+  (país e bioma sob ele), os pontos mais perto (com a distância em km na
+  esfera), a água mais próxima e as que banham o país, e os biomas
+  próximos. No **país**, o `@` também traz os biomas de fora: primeiro os
+  "na divisa" (encostam nos biomas do país), depois os mais perto; numa
+  água, os biomas da costa. Lendo, a descrição mostra duas linhas e "ver
+  mais", como a História. Tudo é lido da pintura (vizinhos de bioma, água
+  mais perto), calculado só quando a ficha pede e guardado até a próxima
+  repintura.
+- **Mencionado em:** toda ficha (país, água, bioma, ponto) lista quem cita
+  aquele lugar no próprio texto, como links com prévia. É uma varredura dos
+  textos, nada guardado à parte.
+- **Pontos no mapa:** símbolos de atlas pequenos (capital ⊛, cidade ●, vila •,
+  porto ⚓, fortaleza ■, templo ▲, ruína ✕, masmorra ◆, marco ◇), que
+  aparecem por nível conforme o zoom (em vezes o mapa inteiro): capitais a
+  partir de 1,6×, cidades/portos/fortalezas a partir de 3×, o resto a partir
+  de 5×. O selecionado aparece sempre, com o pino completo; pondo ou
+  arrastando um ponto, aparecem todos. Pontos que se sobrepõem na tela: fica
+  o mais importante, com um selinho "+N" (passar o mouse lista os outros;
+  clicar aproxima até eles se separarem). O nome tem halo creme e tenta
+  quatro lados (direita, esquerda, em cima, embaixo); o da capital é maior,
+  em negrito e terracota. Parar o mouse sobre o ponto mostra a mesma prévia
+  das menções. O globo segue os mesmos níveis e símbolos, e o Isolado e a
+  legenda do menu de pontos usam os mesmos símbolos.
 - **População:** no banco continua texto; no app é número inteiro. O campo
   aceita só dígitos e mostra os pontos ("1.234.567"); no canto da ficha sai
   curto ("300.000 hab.", "14,3 mi hab."). Países ordenam por **Mais
@@ -331,6 +358,46 @@ o laço não pegou ou o pixel esquecido entre dois vizinhos. **Preencher**
 entrega cada pixel ao país mais perto, então um fiapo entre dois países se
 divide entre eles. Uma ilha solta, sem país encostado, fica como está, porque
 pode ser terra de ninguém de propósito. Dá para desfazer.
+
+### Regiões e estradas
+
+**Regiões** ficam por cima dos países sem trocar nenhum, em três níveis
+fixos: **continente**, **região** e **sub-região**. Cada nível é uma camada
+própria (`continente.png`, `regiao.png`, `subregiao.png`, como a de
+território, gravadas só depois de usadas). Dentro do mesmo nível um pedaço de
+chão tem um dono só; entre níveis tudo se sobrepõe, então uma região pode
+estar em dois continentes.
+
+- **Pintar:** na aba **Regiões**, "+ Novo continente" (ou região,
+  sub-região) já arma o balde, e um clique pega o país, mar ou zona inteiro.
+  O laço e o pincel recortam à mão, só em terra. Apagar, Cortar, Proteger e
+  desfazer funcionam como nos países.
+- **Ver:** nas visões Biomas, Política e Mista, os nomes aparecem bem
+  discretos (maiúsculas em itálico, com um contorno pontilhado), cada nível
+  na sua faixa de zoom: continentes de longe, regiões no meio, sub-regiões de
+  perto. **Mostrar regiões**, nos três pontinhos, desliga isso. A visão
+  **Regiões** (tecla 4) pinta o nível escolhido em tons pastel, como um
+  mapa-múndi, e põe só os nomes desse nível.
+- **Ficha:** área, **Está em** (o nível de cima, com %, contando a partir de
+  5% da área), as regiões de dentro, os países (com "parcial" quando o país
+  não cabe inteiro), as águas e os pontos. Na ficha do país, uma linha mostra
+  as regiões dele.
+
+**Estradas** são só ilustrativas: um tracejado vermelho fino, que aparece a
+partir de 3x o mapa inteiro, sempre no recorte do país, e sempre enquanto se
+desenha ou com uma estrada selecionada.
+
+- **Traçar:** ferramenta **Estrada** (tecla T). Cada clique põe um vértice;
+  Enter ou duplo clique termina, Backspace tira o último, Esc cancela. As
+  pontas grudam num ponto do mapa a até 10 px.
+- **Editar:** clicar perto da linha seleciona; arrastar move um vértice,
+  Alt+clique na linha cria outro, Delete apaga a estrada. Com a ferramenta
+  **Cortar**, um clique divide a estrada em dois trechos, cada um com nome e
+  descrição.
+- **Ficha:** comprimento em km (pela esfera), os pontos que ela liga e os
+  países que atravessa.
+
+Regiões e estradas entram nas menções (`@`). O globo ainda não as mostra.
 
 ### Projeção: equirretangular e Mercator
 

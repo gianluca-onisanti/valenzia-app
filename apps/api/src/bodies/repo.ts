@@ -10,6 +10,10 @@ import {
   type BodySummary,
   type BodyTreeNode,
   type LayerKind,
+  type Region,
+  type RegionLevel,
+  type Road,
+  REGION_LEVELS,
   type Material,
   type PatchBodyInput,
   type ReprojectInput,
@@ -28,7 +32,7 @@ import {
   parsePopulation,
 } from '@valenzia/shared'
 import type { Database } from '../db/client'
-import { biomeAreas, bodies, layers, materials, pois, territories } from '../db/schema'
+import { biomeAreas, bodies, layers, materials, pois, regions, roads, territories } from '../db/schema'
 import { badRequest, conflict, notFound } from '../errors'
 import { decodeLayerPng, encodeLayerPng, pngInfo } from '../terrain/codec'
 import { renderThumbnail } from '../terrain/thumbnail'
@@ -139,11 +143,13 @@ async function requireBody(db: Executor, id: string): Promise<BodyRow> {
 
 export async function getDocument(db: Database, id: string): Promise<BodyDocument> {
   const row = await requireBody(db, id)
-  const [mats, terrs, biomes, points] = await Promise.all([
+  const [mats, terrs, biomes, points, regionRows, roadRows] = await Promise.all([
     db.select().from(materials).where(eq(materials.bodyId, id)).orderBy(materials.sort, materials.code),
     db.select().from(territories).where(eq(territories.bodyId, id)).orderBy(territories.slot),
     db.select().from(biomeAreas).where(eq(biomeAreas.bodyId, id)).orderBy(biomeAreas.slot),
     db.select().from(pois).where(eq(pois.bodyId, id)).orderBy(pois.name),
+    db.select().from(regions).where(eq(regions.bodyId, id)).orderBy(regions.level, regions.slot),
+    db.select().from(roads).where(eq(roads.bodyId, id)).orderBy(roads.name),
   ])
   return {
     ...toMeta(row),
@@ -183,6 +189,25 @@ export async function getDocument(db: Database, id: string): Promise<BodyDocumen
       }),
     ),
     relief: row.relief ?? null,
+    regions: regionRows.map(
+      (r): Region => ({
+        id: r.id,
+        slot: r.slot,
+        level: r.level as RegionLevel,
+        name: r.name,
+        color: r.color,
+        descricao: opt(r.descricao),
+        labelPos: r.labelX !== null && r.labelY !== null ? [r.labelX, r.labelY] : undefined,
+      }),
+    ),
+    roads: roadRows.map(
+      (r): Road => ({
+        id: r.id,
+        name: r.name,
+        points: r.points,
+        descricao: opt(r.descricao),
+      }),
+    ),
     pois: points.map(
       (p): Poi => ({
         id: p.id,
@@ -279,6 +304,10 @@ export interface NewBody {
   territories?: Territory[]
   biomes?: BiomeArea[]
   pois?: Poi[]
+  regions?: Region[]
+  roads?: Road[]
+  /** As camadas das regioes, por nivel (so as que existem). */
+  regionPngs?: Partial<Record<RegionLevel, Buffer>>
 }
 
 async function checkLayerSize(png: Buffer, width: number, height: number, label: string) {
@@ -301,7 +330,10 @@ async function upsertLayer(db: Executor, bodyId: string, kind: LayerKind, png: B
     })
 }
 
-/** Troca o conteudo inteiro de um corpo: materiais, fichas e pontos. */
+/**
+ * Troca o conteudo inteiro de um corpo: materiais, fichas e pontos. Regioes e
+ * estradas ausentes (editor antigo) ficam como estavam.
+ */
 async function replaceContent(
   tx: Executor,
   bodyId: string,
@@ -310,8 +342,44 @@ async function replaceContent(
     territories: Territory[]
     biomes: BiomeArea[]
     pois: Poi[]
+    regions?: Region[]
+    roads?: Road[]
   },
 ) {
+  if (content.regions) {
+    await tx.delete(regions).where(eq(regions.bodyId, bodyId))
+    if (content.regions.length) {
+      await tx.insert(regions).values(
+        content.regions.map((r) => ({
+          id: r.id,
+          bodyId,
+          level: r.level,
+          slot: r.slot,
+          slug: slug(r.name),
+          name: r.name,
+          color: r.color,
+          descricao: r.descricao ?? null,
+          labelX: r.labelPos?.[0] ?? null,
+          labelY: r.labelPos?.[1] ?? null,
+        })),
+      )
+    }
+  }
+  if (content.roads) {
+    await tx.delete(roads).where(eq(roads.bodyId, bodyId))
+    for (let i = 0; i < content.roads.length; i += 2000) {
+      await tx.insert(roads).values(
+        content.roads.slice(i, i + 2000).map((r) => ({
+          id: r.id,
+          bodyId,
+          slug: slug(r.name),
+          name: r.name,
+          points: r.points,
+          descricao: r.descricao ?? null,
+        })),
+      )
+    }
+  }
   await tx.delete(materials).where(eq(materials.bodyId, bodyId))
   await tx.delete(territories).where(eq(territories.bodyId, bodyId))
   await tx.delete(biomeAreas).where(eq(biomeAreas.bodyId, bodyId))
@@ -434,7 +502,13 @@ export async function createBody(db: Database, input: NewBody): Promise<BodyDocu
       territories: input.territories ?? [],
       biomes: input.biomes ?? [],
       pois: input.pois ?? [],
+      regions: input.regions ?? [],
+      roads: input.roads ?? [],
     })
+    for (const level of REGION_LEVELS) {
+      const png = input.regionPngs?.[level]
+      if (png) await upsertLayer(tx, row.id, level, png)
+    }
     await upsertLayer(tx, row.id, 'terrain', input.terrainPng)
     await upsertLayer(tx, row.id, 'territory', territoryPng)
     await upsertLayer(tx, row.id, 'biome', biomePng)
@@ -483,6 +557,10 @@ export interface SaveFiles {
   /** Opcionais: so vem de quem ja usou o modo Relevo. */
   relief?: Buffer
   elevation?: Buffer
+  /** As camadas das regioes: so vem de quem ja pintou aquele nivel. */
+  continente?: Buffer
+  regiao?: Buffer
+  subregiao?: Buffer
   thumbnail?: Buffer
 }
 
@@ -504,6 +582,10 @@ export async function saveDocument(
   await checkLayerSize(files.biome, body.width, body.height, 'de bioma')
   if (files.relief) await checkLayerSize(files.relief, body.width, body.height, 'de relevo')
   if (files.elevation) await checkLayerSize(files.elevation, body.width, body.height, 'de altitude')
+  for (const level of REGION_LEVELS) {
+    const png = files[level]
+    if (png) await checkLayerSize(png, body.width, body.height, 'de ' + level)
+  }
   if (files.thumbnail) await pngInfo(files.thumbnail)
 
   await db.transaction(async (tx) => {
@@ -532,6 +614,10 @@ export async function saveDocument(
     await upsertLayer(tx, id, 'biome', files.biome)
     if (files.relief) await upsertLayer(tx, id, 'relief', files.relief)
     if (files.elevation) await upsertLayer(tx, id, 'elevation', files.elevation)
+    for (const level of REGION_LEVELS) {
+      const png = files[level]
+      if (png) await upsertLayer(tx, id, level, png)
+    }
   })
   return getDocument(db, id)
 }
@@ -618,6 +704,19 @@ export async function reprojectBody(
     ? await encodeLayerPng(remapRows(elevationSrc, W, rowMap, [toElevationValue(0)]), W, dstH)
     : undefined
   const moveY = (y: number) => Math.min(dstH - 0.5, Math.max(0.5, mercatorY(y, W, srcH, dstH)))
+  const regionPngs: Partial<Record<RegionLevel, Buffer>> = {}
+  for (const level of REGION_LEVELS) {
+    const src = await optionalLayer(db, id, level)
+    if (src) regionPngs[level] = await encodeLayerPng(remapRows(src, W, rowMap, [0]), W, dstH)
+  }
+  const regionsOut = doc.regions.map((r) => ({
+    ...r,
+    labelPos: r.labelPos ? ([r.labelPos[0], moveY(r.labelPos[1])] as [number, number]) : undefined,
+  }))
+  const roadsOut = doc.roads.map((r) => ({
+    ...r,
+    points: r.points.map(([x, y]) => [x, moveY(y)] as [number, number]),
+  }))
 
   const pointsOut = doc.pois.map((p) => ({ ...p, y: moveY(p.y) }))
   const territoriesOut = doc.territories.map((t) => ({
@@ -655,6 +754,9 @@ export async function reprojectBody(
       territories: territoriesOut.map((t) => ({ ...t, id: randomUUID() })),
       biomes: doc.biomes.map((b) => ({ ...b, id: randomUUID() })),
       pois: pointsOut.map((p) => ({ ...p, id: randomUUID() })),
+      regions: regionsOut.map((r) => ({ ...r, id: randomUUID() })),
+      roads: roadsOut.map((r) => ({ ...r, id: randomUUID() })),
+      regionPngs,
     })
   }
 
@@ -682,7 +784,13 @@ export async function reprojectBody(
       territories: territoriesOut,
       biomes: doc.biomes,
       pois: pointsOut,
+      regions: regionsOut,
+      roads: roadsOut,
     })
+    for (const level of REGION_LEVELS) {
+      const png = regionPngs[level]
+      if (png) await upsertLayer(tx, id, level, png)
+    }
     await upsertLayer(tx, id, 'terrain', terrainPng)
     await upsertLayer(tx, id, 'territory', territoryPng)
     await upsertLayer(tx, id, 'biome', biomePng)

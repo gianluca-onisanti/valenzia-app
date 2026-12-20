@@ -206,9 +206,15 @@ export interface PoiLabelIn {
   /** Menor = mais importante (capital antes de ruina). */
   rank: number
   selected: boolean
+  /** Metade do simbolo, em pixels de tela (padrao: PIN_HALF). */
+  half?: number
+  /** Capital: o nome tem letra maior. */
+  capital?: boolean
+  /** Tem o selinho "+N" (no canto de cima, a direita): o nome desvia dele. */
+  badge?: boolean
 }
 
-export type PoiSide = 'right' | 'left' | null
+export type PoiSide = 'right' | 'left' | 'top' | 'bottom' | null
 
 export interface Box {
   x0: number
@@ -236,13 +242,79 @@ export interface LayoutView {
 
 /** Mede um texto na fonte de nome de pais (ou de mar, em italico). */
 export type Measure = (text: string, size: number, sea: boolean, tracking: number) => number
-/** Mede o nome de um ponto (fonte fixa). */
-export type MeasurePoi = (text: string) => number
+/** Mede o nome de um ponto (fonte fixa; a da capital e maior). */
+export type MeasurePoi = (text: string, capital: boolean) => number
 
-/** Metade do alfinete do ponto, e onde o nome comeca ao lado dele. */
-const PIN_HALF = 11
-const POI_NAME_OFFSET = PIN_HALF + 5
+/** Metade do simbolo do ponto, quando nao vem dito. */
+const PIN_HALF = 6
+/** Distancia entre o simbolo e o nome. */
+const POI_NAME_GAP = 4
 const POI_NAME_HALF_HEIGHT = 8
+
+/* ------------------------------------------------------- pontos que se encostam */
+
+export interface PoiMarkIn {
+  id: string
+  /** Centro do simbolo, na tela. */
+  x: number
+  y: number
+  /** Metade do simbolo, em pixels de tela. */
+  half: number
+  /** Menor = mais importante. */
+  rank: number
+  selected: boolean
+}
+
+/**
+ * Folga minima entre dois simbolos, em pixels de tela: zero, so esconde quem
+ * de fato se sobrepoe (dois pontos a 1px do mapa ainda se separam no zoom
+ * maximo).
+ */
+const MARK_GAP = 0
+
+/**
+ * Quem aparece quando simbolos se encostam: o selecionado, depois o mais
+ * importante, depois o id (para nao trocar a cada quadro). Um ponto so entra
+ * se nao pisa em nenhum ja aceito; os que ficam de fora vao para o aceito
+ * mais perto, que mostra "+N".
+ */
+export function declutterPois(marks: PoiMarkIn[]): {
+  kept: Set<string>
+  hidden: Map<string, string[]>
+} {
+  const order = [...marks].sort(
+    (a, b) =>
+      Number(b.selected) - Number(a.selected) ||
+      a.rank - b.rank ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+  const accepted: PoiMarkIn[] = []
+  const hidden = new Map<string, string[]>()
+  for (const m of order) {
+    const clash = accepted.some(
+      (a) =>
+        Math.abs(a.x - m.x) < a.half + m.half + MARK_GAP &&
+        Math.abs(a.y - m.y) < a.half + m.half + MARK_GAP,
+    )
+    if (!clash) {
+      accepted.push(m)
+      continue
+    }
+    let near = accepted[0]!
+    let best = Infinity
+    for (const a of accepted) {
+      const d = (a.x - m.x) ** 2 + (a.y - m.y) ** 2
+      if (d < best) {
+        best = d
+        near = a
+      }
+    }
+    const list = hidden.get(near.id)
+    if (list) list.push(m.id)
+    else hidden.set(near.id, [m.id])
+  }
+  return { kept: new Set(accepted.map((a) => a.id)), hidden }
+}
 
 const hits = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 
@@ -275,13 +347,17 @@ export function layoutLabels(
   const mapX0 = view.x
   const mapX1 = view.x + view.mapWidth * scale
 
-  // Os alfinetes sao obstaculos para todos os nomes.
-  const pins: Box[] = pois.map((p) => ({
-    x0: p.x - PIN_HALF,
-    y0: p.y - PIN_HALF,
-    x1: p.x + PIN_HALF,
-    y1: p.y + PIN_HALF,
-  }))
+  // Os simbolos sao obstaculos para todos os nomes.
+  const pins: Box[] = pois.map((p) => {
+    const h = p.half ?? PIN_HALF
+    return { x0: p.x - h, y0: p.y - h, x1: p.x + h, y1: p.y + h }
+  })
+  // O selinho "+N" e obstaculo ate para o nome do proprio ponto.
+  const badges: Box[] = pois.flatMap((p) => {
+    if (!p.badge) return []
+    const h = p.half ?? PIN_HALF
+    return [{ x0: p.x + h - 3, y0: p.y - h - 9, x1: p.x + h + 16, y1: p.y - h + 4 }]
+  })
   const placed: Box[] = []
   const out: CountryLabel[] = []
 
@@ -364,23 +440,31 @@ export function layoutLabels(
   }
 
   // Nomes dos pontos: depois dos paises, por importancia. Direita, esquerda,
-  // ou nenhum (o alfinete fica).
+  // em cima, embaixo, ou nenhum (o simbolo fica).
   const poiSides = new Map<string, PoiSide>()
   if (measurePoi) {
     const poiOrder = pois
       .map((p, k) => ({ p, k }))
       .sort((a, b) => Number(b.p.selected) - Number(a.p.selected) || a.p.rank - b.p.rank)
     for (const { p, k } of poiOrder) {
-      const w = measurePoi(p.name)
-      const y0 = p.y - POI_NAME_HALF_HEIGHT
-      const y1 = p.y + POI_NAME_HALF_HEIGHT
-      const right = { x0: p.x + POI_NAME_OFFSET, y0, x1: p.x + POI_NAME_OFFSET + w, y1 }
-      const left = { x0: p.x - POI_NAME_OFFSET - w, y0, x1: p.x - POI_NAME_OFFSET, y1 }
+      const w = measurePoi(p.name, !!p.capital)
+      const off = (p.half ?? PIN_HALF) + POI_NAME_GAP
+      const hh = POI_NAME_HALF_HEIGHT
+      const y0 = p.y - hh
+      const y1 = p.y + hh
+      const boxes: [Exclude<PoiSide, null>, Box][] = [
+        ['right', { x0: p.x + off, y0, x1: p.x + off + w, y1 }],
+        ['left', { x0: p.x - off - w, y0, x1: p.x - off, y1 }],
+        ['top', { x0: p.x - w / 2, y0: p.y - off - 2 * hh, x1: p.x + w / 2, y1: p.y - off }],
+        ['bottom', { x0: p.x - w / 2, y0: p.y + off, x1: p.x + w / 2, y1: p.y + off + 2 * hh }],
+      ]
       const free = (box: Box) =>
-        !placed.some((b) => hits(b, box)) && !pins.some((b, j) => j !== k && hits(b, box))
-      const side: PoiSide = free(right) ? 'right' : free(left) ? 'left' : p.selected ? 'right' : null
-      if (side) placed.push(side === 'right' ? right : left)
-      poiSides.set(p.id, side)
+        !placed.some((b) => hits(b, box)) &&
+        !pins.some((b, j) => j !== k && hits(b, box)) &&
+        !badges.some((b) => hits(b, box))
+      const found = boxes.find(([, box]) => free(box)) ?? (p.selected ? boxes[0] : null)
+      if (found) placed.push(found[1])
+      poiSides.set(p.id, found ? found[0] : null)
     }
   }
   return { countries: out, poiSides }

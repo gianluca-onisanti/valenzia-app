@@ -8,6 +8,7 @@ import {
   seamShift,
   createMapBase,
   fillPolygon,
+  fillSlot,
   measurePhases,
   reconcileTerrain,
   rectOf,
@@ -97,6 +98,28 @@ describe('faxina ao abrir', () => {
     const again = cleanLayer(layer, 8, 8, [2])
     expect(again.repaired + again.removed).toBe(0)
     expect(layer[9]).toBe(2)
+  })
+})
+
+describe('balde das regioes (fillSlot)', () => {
+  it('pinta o pais inteiro, ilhas incluidas, e o desfazer volta', () => {
+    const w = 6
+    const owners = new Uint16Array([1, 1, 0, 2, 0, 1, 0, 0, 0, 2, 2, 1])
+    const region = new Uint16Array(12)
+    region[0] = 7
+    const journal = new Journal()
+    const dirty = fillSlot(region, owners, w, 1, 3, journal)
+    expect(Array.from(region)).toEqual([3, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 3])
+    expect(dirty).toEqual(rectOf(0, 0, 5, 1))
+    journal.revert(region)
+    expect(region[0]).toBe(7)
+    expect(region[1]).toBe(0)
+  })
+  it('com Preservar nao toma o que ja e de outra regiao', () => {
+    const owners = new Uint16Array([1, 1, 1])
+    const region = new Uint16Array([0, 5, 3])
+    fillSlot(region, owners, 3, 1, 3, undefined, 3)
+    expect(Array.from(region)).toEqual([3, 5, 3])
   })
 })
 

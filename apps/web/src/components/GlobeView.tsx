@@ -37,7 +37,7 @@ import { coastAlpha } from '../lib/vectorPaint'
 import type { Loop } from '../lib/trace'
 import { api } from '../lib/api'
 import { companionTexture, type CompanionTexture } from '../lib/companionTexture'
-import { POI_TYPES } from '../lib/poiTypes'
+import { POI_TYPES, PoiMark, poiTiersAt } from '../lib/poiTypes'
 import { SystemChart } from './SystemChart'
 
 interface GlobeViewProps {
@@ -55,6 +55,8 @@ interface GlobeViewProps {
   makeLines: () => GlobeLines | null
   /** Pontos a mostrar; vazio esconde todos. */
   pois: Poi[]
+  /** O ponto selecionado: aparece em qualquer zoom. */
+  selectedPoi: string | null
   /** Onde vai o nome de cada pais (o mesmo do mapa plano). */
   territoryStats: Map<number, SlotStats>
   /** O botao Nomes do mapa: vale tambem no globo. */
@@ -111,6 +113,8 @@ const MIN_R = 60
  * surgindo aos poucos ate NAMES_ZOOM + NAMES_FADE.
  */
 const NAMES_ZOOM = 0.45
+/** O zoom do enquadramento inicial: a base dos niveis de ponto (POI_TIER_ZOOM). */
+const GLOBE_FIT = 0.42
 const NAMES_FADE = 0.1
 /** Pais menor que isto na tela (lado de um quadrado equivalente) fica sem nome. */
 const NAME_MIN_SIDE = 30
@@ -728,6 +732,7 @@ export function GlobeView(props: GlobeViewProps) {
     pois,
     names,
     selectedSlot: props.selectedSlot,
+    selectedPoi: props.selectedPoi,
     hasWater: hasWater === true,
     skyWet,
   }
@@ -1033,8 +1038,11 @@ export function GlobeView(props: GlobeViewProps) {
       // Os nomes dos paises, so com o globo aproximado. Por baixo dos aneis e
       // das luas que passam na frente.
       const zoom = sp.r / Math.min(sp.cx * 2, sp.cy * 2)
+      // Os pontos por nivel, como no mapa plano: de longe so as capitais.
+      const tiers = poiTiersAt(zoom / GLOBE_FIT)
+      const shownPois = L.pois.filter((p) => p.id === L.selectedPoi || POI_TYPES[p.type].tier <= tiers)
       if (L.names.length && zoom > NAMES_ZOOM) {
-        drawNames(ctx, L.names, L.pois, L.selectedSlot, sp, rot, froll, L.mapWidth, L.mapHeight, dpr,
+        drawNames(ctx, L.names, shownPois, L.selectedSlot, sp, rot, froll, L.mapWidth, L.mapHeight, dpr,
           Math.min(1, (zoom - NAMES_ZOOM) / NAMES_FADE))
       }
 
@@ -1104,12 +1112,14 @@ export function GlobeView(props: GlobeViewProps) {
       const covers = placed
         .filter((p) => p.onScreen && inFront(p))
         .map((p) => ({ x: p.x / dpr, y: p.y / dpr, r: p.pr / dpr }))
+      const shownIds = new Set(shownPois.map((p) => p.id))
       for (const poi of L.pois) {
         const el = poiRefs.current.get(poi.id)
         if (!el) continue
         const [lon, lat] = lonLatOf(poi.x, poi.y, L.mapWidth, L.mapHeight)
         const q = projectPoint(lon, lat, sp, rot, froll)
-        const hidden = !q.visible || covers.some((c) => Math.hypot(q.x - c.x, q.y - c.y) < c.r)
+        const hidden =
+          !shownIds.has(poi.id) || !q.visible || covers.some((c) => Math.hypot(q.x - c.x, q.y - c.y) < c.r)
         el.style.display = hidden ? 'none' : ''
         if (!hidden) {
           el.style.left = q.x + 'px'
@@ -1464,7 +1474,7 @@ export function GlobeView(props: GlobeViewProps) {
               if (node) poiRefs.current.set(poi.id, node)
               else poiRefs.current.delete(poi.id)
             }}
-            className="globe-poi"
+            className={'globe-poi' + (poi.id === props.selectedPoi ? ' is-selected' : '')}
             style={{ display: 'none' }}
             title={poi.name + ' - ' + POI_TYPES[poi.type].label}
             onClick={(e) => {
@@ -1472,7 +1482,7 @@ export function GlobeView(props: GlobeViewProps) {
               props.onSelectPoi(poi.id)
             }}
           >
-            <span style={{ background: POI_TYPES[poi.type].color }} />
+            <PoiMark type={poi.type} size={Math.round(POI_TYPES[poi.type].size * 0.8)} />
           </button>
         ))}
 

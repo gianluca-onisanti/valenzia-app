@@ -239,6 +239,94 @@ describe('API de corpos', () => {
     expect(still.status).toBe(200)
   })
 
+  it('guarda regioes (camada por nivel) e estradas', async (ctx) => {
+    if (!available) return ctx.skip()
+    const body = await createBlank('Regioes')
+    const w = body.width
+    const h = body.height
+    expect(body.regions).toEqual([])
+    expect(body.roads).toEqual([])
+    const none = await fetch(base + '/api/bodies/' + body.id + '/layers/regiao')
+    expect(none.status).toBe(204)
+
+    const continents = new Uint16Array(w * h)
+    const regionLayer = new Uint16Array(w * h)
+    for (let i = 0; i < w * h; i++) {
+      continents[i] = i % w < w / 2 ? 1 : 2
+      if (i % w > w / 4 && i % w < (3 * w) / 4) regionLayer[i] = 1
+    }
+    const regionsIn = [
+      { id: randomUUID(), slot: 1, level: 'continente', name: 'Oeste', color: '#aa8844' },
+      { id: randomUUID(), slot: 2, level: 'continente', name: 'Leste', color: '#4488aa' },
+      { id: randomUUID(), slot: 1, level: 'regiao', name: 'Meio', color: '#88aa44', labelPos: [10, 20] },
+    ]
+    const road = { id: randomUUID(), name: 'Rota do Sal', points: [[1, 2], [30.5, 40], [60, 41]], descricao: 'Segura' }
+    const form = new FormData()
+    form.append(
+      'document',
+      JSON.stringify({
+        expectedRevision: 0,
+        name: 'Regioes',
+        materials: body.materials,
+        territories: [],
+        biomes: [],
+        pois: [],
+        regions: regionsIn,
+        roads: [road],
+      }),
+    )
+    for (const kind of ['terrain', 'territory', 'biome']) {
+      form.append(kind, new Blob([await encodeLayerPng(new Uint16Array(w * h), w, h)]), kind + '.png')
+    }
+    form.append('continente', new Blob([await encodeLayerPng(continents, w, h)]), 'continente.png')
+    form.append('regiao', new Blob([await encodeLayerPng(regionLayer, w, h)]), 'regiao.png')
+    const saved = await call<BodyDocument>('/api/bodies/' + body.id + '/document', { method: 'PUT', body: form })
+    expect(saved.status).toBe(200)
+    expect(saved.body.regions).toHaveLength(3)
+    expect(saved.body.regions.find((r) => r.level === 'regiao')).toMatchObject({ name: 'Meio', labelPos: [10, 20] })
+    expect(saved.body.roads).toEqual([road])
+    for (const [kind, layer] of [
+      ['continente', continents],
+      ['regiao', regionLayer],
+    ] as const) {
+      const res = await fetch(base + '/api/bodies/' + body.id + '/layers/' + kind)
+      expect(res.status).toBe(200)
+      const back = await decodeLayerPng(Buffer.from(await res.arrayBuffer()))
+      expect(Array.from(back.layer)).toEqual(Array.from(layer))
+    }
+
+    // Editor antigo (sem os campos): regioes e estradas ficam.
+    const old = new FormData()
+    old.append(
+      'document',
+      JSON.stringify({ expectedRevision: 1, name: 'Regioes', materials: body.materials, territories: [], biomes: [], pois: [] }),
+    )
+    for (const kind of ['terrain', 'territory', 'biome']) {
+      old.append(kind, new Blob([await encodeLayerPng(new Uint16Array(w * h), w, h)]), kind + '.png')
+    }
+    const kept = await call<BodyDocument>('/api/bodies/' + body.id + '/document', { method: 'PUT', body: old })
+    expect(kept.status).toBe(200)
+    expect(kept.body.regions).toHaveLength(3)
+    expect(kept.body.roads).toHaveLength(1)
+
+    // Estrada de um ponto so e slot repetido no mesmo nivel: recusados.
+    for (const bad of [
+      { regions: [], roads: [{ ...road, points: [[1, 2]] }] },
+      { regions: [regionsIn[0], { ...regionsIn[1], slot: 1 }], roads: [] },
+    ]) {
+      const f = new FormData()
+      f.append(
+        'document',
+        JSON.stringify({ expectedRevision: 2, name: 'R', materials: body.materials, territories: [], biomes: [], pois: [], ...bad }),
+      )
+      for (const kind of ['terrain', 'territory', 'biome']) {
+        f.append(kind, new Blob([await encodeLayerPng(new Uint16Array(w * h), w, h)]), kind + '.png')
+      }
+      const res = await call('/api/bodies/' + body.id + '/document', { method: 'PUT', body: f })
+      expect(res.status).toBe(400)
+    }
+  })
+
   it('recusa camada com tamanho diferente do mapa', async (ctx) => {
     if (!available) return ctx.skip()
     const body = await createBlank('Torto')

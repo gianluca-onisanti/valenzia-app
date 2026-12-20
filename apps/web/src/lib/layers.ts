@@ -4,6 +4,7 @@ import {
   compileTexture,
   type CompiledTexture,
   type Material,
+  type RegionLevel,
 } from '@valenzia/shared'
 import type { Rect } from '../types'
 
@@ -605,6 +606,41 @@ export function clearSlot(
   return replaceValue(target, width, slot, 0, journal)
 }
 
+/**
+ * Pinta em `target` todos os pixels que sao de `slot` em `owners`: o balde das
+ * regioes pega o pais (ou mar) clicado inteiro, ilhas incluidas. Com `keep`,
+ * so pega o vazio ou o que ja e do slot armado (ver Preservar).
+ */
+export function fillSlot(
+  target: Uint16Array,
+  owners: Uint16Array,
+  width: number,
+  slot: number,
+  value: number,
+  journal?: Journal,
+  keep: Keep = null,
+): Rect | null {
+  let dirty: Rect | null = null
+  for (let i = 0; i < owners.length; i++) {
+    if (owners[i] !== slot) continue
+    const current = target[i]!
+    if (current === value) continue
+    if (keep !== null && current !== 0 && current !== keep) continue
+    journal?.record(i, current)
+    target[i] = value
+    const x = i % width
+    const y = (i - x) / width
+    if (!dirty) dirty = rectOf(x, y, x, y)
+    else {
+      if (x < dirty.x0) dirty.x0 = x
+      if (x > dirty.x1) dirty.x1 = x
+      if (y < dirty.y0) dirty.y0 = y
+      if (y > dirty.y1) dirty.y1 = y
+    }
+  }
+  return dirty
+}
+
 export interface SlotMeasure {
   area: number
   /** Area real, somando a area de cada pixel (que encolhe rumo aos polos). */
@@ -725,11 +761,20 @@ export function materialPalette(
  * - biomas:   so as cores dos biomas, mas as fronteiras continuam visiveis.
  * - mista:    as duas juntas, com o bioma em hachura por cima do pais.
  */
-export type ViewMode = 'politica' | 'biomas' | 'mista'
+/**
+ * 'regioes': o mapa-mundi das regioes, um nivel por vez (ver regionLevel). Por
+ * baixo e a visao politica: quem nao sabe desenhar regioes (globo, isolado,
+ * textura raster) a usa no lugar.
+ */
+export type ViewMode = 'politica' | 'biomas' | 'mista' | 'regioes'
 
 export interface ViewOptions {
   mode: ViewMode
   showBorders: boolean
+  /** Na visao Regioes: que nivel aparece. Padrao: continentes. */
+  regionLevel?: RegionLevel
+  /** Os nomes das regioes, discretos, nas outras visoes. Padrao: sim. */
+  regionHints?: boolean
   /** Escurece a costa (troca de fase). Padrao: sim. O globo desliga. */
   coastLine?: boolean
   /** Sombra das encostas por cima do mapa (com altitude gerada). */
@@ -779,8 +824,9 @@ function composeInto(
   const mat = palette.material
   const result: ComposeResult = { pixels: 0, biomeArea: new Map() }
 
+  // Regioes: o raster mostra a politica (as regioes entram so no vetor).
   const showTerritory = !terrainOnly && view.mode !== 'biomas'
-  const showBiomes = !terrainOnly && view.mode !== 'politica'
+  const showBiomes = !terrainOnly && view.mode !== 'politica' && view.mode !== 'regioes'
   // A hachura existe para deixar a cor do pais aparecer por baixo. Na visao
   // de biomas nao ha pais embaixo, entao a cor entra chapada.
   const hatched = view.mode === 'mista'

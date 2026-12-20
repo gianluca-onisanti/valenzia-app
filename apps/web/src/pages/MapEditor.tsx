@@ -5,19 +5,26 @@ import {
   DEFAULT_RELIEF,
   ELEVATION_OFFSET,
   PHASE_BIT,
+  REGION_LEVELS,
+  REGION_LEVEL_INFO,
   RELIEF_BY_CODE,
   RELIEF_INFO,
   TERRITORY_PHASE,
   pixelAreaByRow,
   type BodyMeta,
   type Phase,
+  type RegionLevel,
   type ReliefSettings,
 } from '@valenzia/shared'
 import { MapView, type MapViewHandle, type SlotStats } from '../components/MapView'
 import { Sidebar } from '../components/Sidebar'
+import type { MentionEnv } from '../components/Mentions'
 import { Toolbar } from '../components/Toolbar'
 import { ToolDock, BRUSH_MAX, BRUSH_MIN } from '../components/ToolDock'
-import { cutLayer } from '../lib/tools'
+import { cutLayer, isRegionLayer } from '../lib/tools'
+import { traceLayer } from '../lib/trace'
+import { REGION_COLORS } from '../lib/regions'
+import { nearestOnRoad, poisAlong, roadLengthKm, slotsAlong, splitRoad, type RoadPoint } from '../lib/roads'
 import { labelAnchors } from '../lib/labels'
 import {
   anchorsCrop,
@@ -28,7 +35,7 @@ import {
 } from '../lib/incremental'
 import { IsolatedView } from '../components/IsolatedView'
 import { GlobeView, type GlobeLines } from '../components/GlobeView'
-import { borderStroke, drawScene, hasBorder } from '../lib/vectorPaint'
+import { borderStroke, drawScene, hasBorder, toShape, type Shape } from '../lib/vectorPaint'
 import { BodySettingsDialog } from '../components/BodySettingsDialog'
 import { ReprojectDialog } from '../components/ReprojectDialog'
 import { ReliefPanel } from '../components/ReliefPanel'
@@ -107,6 +114,8 @@ import type {
   Poi,
   PoiType,
   Rect,
+  Region,
+  Road,
   Selection,
   Territory,
   TerritoryKind,
@@ -114,6 +123,7 @@ import type {
   CutMode,
   World,
 } from '../types'
+import { distanceKm, nearestSlot, touchingSlots, type Places } from '../lib/places'
 
 /** Teto de memoria do desfazer; um balde grande sozinho ja pesa megabytes. */
 const HISTORY_BUDGET = 120 * 1024 * 1024
@@ -152,6 +162,45 @@ type HydroMode = 'detect' | 'save'
 
 /** O recorte de um territorio sem vizinhos (ainda sem pintura). */
 const NO_NEIGHBORS: ReadonlySet<number> = new Set()
+
+/** Area, caixa, ponto do nome e contorno de cada regiao de um nivel. */
+export interface RegionLevelInfo {
+  stats: Map<number, SlotStats>
+  shapes: Map<number, Shape>
+}
+export type RegionInfo = Record<RegionLevel, RegionLevelInfo>
+
+const emptyRegionInfo = (): RegionInfo =>
+  Object.fromEntries(REGION_LEVELS.map((l) => [l, { stats: new Map(), shapes: new Map() }])) as RegionInfo
+
+/**
+ * Mede e traca uma camada de regiao inteira. As regioes mudam pouco (e de
+ * uma vez, com o balde), entao nao vale o tracado incremental dos paises.
+ */
+function measureRegionLayer(layer: Uint16Array, width: number, height: number, rowArea: Float64Array): RegionLevelInfo {
+  const out: RegionLevelInfo = { stats: new Map(), shapes: new Map() }
+  if (!layer.some((v) => v !== 0)) return out
+  const raw = measureSlots(layer, width, rowArea)
+  const anchors = labelAnchors(layer, width, height)
+  for (const [slot, m] of raw) {
+    const a = anchors.get(slot)
+    out.stats.set(slot, {
+      area: m.area,
+      km2: m.km2,
+      bbox: m.bbox,
+      anchor: a?.anchor ?? [m.bbox.x0, m.bbox.y0],
+      span: a?.span ?? 1,
+    })
+  }
+  for (const [slot, loops] of traceLayer(layer, width, height)) {
+    const shape = toShape(loops)
+    if (shape) out.shapes.set(slot, shape)
+  }
+  return out
+}
+
+/** Os pontos (POI) a ate tantos pixels do mapa do tracado contam como ligados. */
+const ROAD_POI_TOL = 3
 
 export function MapEditorPage() {
   const { bodyId = '' } = useParams()
@@ -205,6 +254,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   // As camadas sao grandes demais para viverem no estado do React: ficam em
   // refs e sao alteradas no lugar; o que dispara redesenho e o retangulo sujo.
   const layers = useRef({ territory: body.territory, biome: body.biome, relief: body.relief }).current
+  /** As camadas das regioes, uma por nivel (ver useBody). */
+  const regionLayers = useRef(body.regions).current
+  /** Os niveis que vao no Salvar: os que o servidor ja tem e os pintados aqui. */
+  const regionsUsed = useRef(new Set<RegionLevel>(body.storedRegions))
   /** A altitude gerada (null ate a primeira geracao). Trocada inteira a cada geracao. */
   const elevationRef = useRef<Uint16Array | null>(body.elevation)
   /** A sombra das encostas da altitude atual (vem pronta do worker). */
@@ -222,6 +275,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     territories: body.doc.territories,
     biomes: body.doc.biomes,
     pois: body.doc.pois,
+    regions: body.doc.regions ?? [],
+    roads: body.doc.roads ?? [],
     relief: body.doc.relief ?? null,
   }))
   /**
@@ -292,7 +347,17 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     layer: 'territory',
     slot: 0,
   })
-  const [view, setView] = useState<ViewOptions>({ mode: 'biomas', showBorders: true })
+  // O relevo sombreado vem ligado: so aparece quando o corpo tem altitude gerada.
+  const [view, setView] = useState<ViewOptions>({
+    mode: 'biomas',
+    showBorders: true,
+    reliefShade: true,
+    regionLevel: 'continente',
+    regionHints: true,
+  })
+  /** A ultima visao fora de Regioes: voltar a pintar paises volta a ela. */
+  const lastMode = useRef<ViewOptions['mode']>('biomas')
+  if (view.mode !== 'regioes') lastMode.current = view.mode
   const [showLabels, setShowLabels] = useState(true)
   const [showGuides, setShowGuides] = useState(false)
   const [showPois, setShowPois] = useState(true)
@@ -361,6 +426,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   const worldUndo = useRef(new WeakMap<object, (w: World) => World>())
   const statsTimer = useRef<number | null>(null)
   const draftTimer = useRef<number | null>(null)
+  /** Contornos e medidas das regioes, refeitos por nivel quando a pintura assenta. */
+  const [regionInfo, setRegionInfo] = useState<RegionInfo>(emptyRegionInfo)
+  const regionTimer = useRef<number | null>(null)
+  const regionDirty = useRef(new Set<RegionLevel>())
 
   /** Area de um pixel em cada linha, pelo raio do corpo. */
   const rowArea = useMemo(
@@ -382,8 +451,28 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           ? layers.biome
           : which === 'relief'
             ? layers.relief
-            : base.terrain,
-    [layers, base],
+            : which === 'terrain'
+              ? base.terrain
+              : regionLayers[which],
+    [layers, base, regionLayers],
+  )
+
+  /** Remede e retraca os niveis de regiao mexidos, depois que a mao para. */
+  const refreshRegions = useCallback(
+    (levels: Iterable<RegionLevel> = REGION_LEVELS) => {
+      for (const l of levels) regionDirty.current.add(l)
+      if (regionTimer.current) clearTimeout(regionTimer.current)
+      regionTimer.current = window.setTimeout(() => {
+        const dirty = [...regionDirty.current]
+        regionDirty.current.clear()
+        setRegionInfo((prev) => {
+          const next = { ...prev }
+          for (const l of dirty) next[l] = measureRegionLayer(regionLayers[l], base.width, base.height, rowArea)
+          return next
+        })
+      }, 350)
+    },
+    [regionLayers, base, rowArea],
   )
 
   /* ------------------------------------------------------------- carregar */
@@ -438,6 +527,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             layers.territory.set(await decodeLayer(draft.territory, base.width, base.height))
             layers.biome.set(await decodeLayer(draft.biome, base.width, base.height))
             if (draft.relief) layers.relief.set(await decodeLayer(draft.relief, base.width, base.height))
+            for (const [level, blob] of Object.entries(draft.regions ?? {}) as [RegionLevel, Blob][]) {
+              regionLayers[level].set(await decodeLayer(blob, base.width, base.height))
+              regionsUsed.current.add(level)
+            }
             if (draft.elevation) {
               elevationRef.current = await decodeLayer(draft.elevation, base.width, base.height)
               elevationPng.current = Promise.resolve(draft.elevation)
@@ -657,7 +750,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         dirty.biome = null
       } else {
         for (const p of parts) {
-          if (p.layer === 'terrain' || p.layer === 'relief') continue
+          if (p.layer !== 'territory' && p.layer !== 'biome') continue
           const t = dirty[p.layer]
           if (!t) continue
           p.journal.touched(layerOf(p.layer), t.slots)
@@ -673,6 +766,10 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   useEffect(() => {
     if (!loading) recomputeStats(true)
   }, [loading, recomputeStats])
+
+  useEffect(() => {
+    if (!loading) refreshRegions()
+  }, [loading, refreshRegions])
 
   /**
    * De que pais e cada ponto. Nao e um vinculo guardado: e lido da camada de
@@ -709,6 +806,42 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     }
     return overlapCache.current.data
   }, [layerVersion, layers, base, rowArea])
+
+  /**
+   * As perguntas de "onde" das mencoes (bioma sob um ponto, vizinhos de um
+   * bioma, agua mais perto...). Cada conta pesada roda so quando a ficha
+   * pede, uma vez por versao da pintura.
+   */
+  const places: Places = useMemo(() => {
+    let neighbors: Map<number, Set<number>> | null = null
+    let waters: Map<number, Set<number>> | null = null
+    const nearestWater = new Map<string, { slot: number; km: number } | null>()
+    const seas = new Uint8Array(65536)
+    for (const t of world.territories) if (t.kind === 'sea') seas[t.slot] = 1
+    const { width: W, height: H } = base
+    const km = (ax: number, ay: number, bx: number, by: number) => distanceKm(ax, ay, bx, by, W, H, meta.radiusKm)
+    return {
+      biomeAt: (x, y) => {
+        const px = Math.floor(x)
+        const py = Math.floor(y)
+        return px >= 0 && py >= 0 && px < W && py < H ? layers.biome[py * W + px] : 0
+      },
+      biomeNeighbors: () => (neighbors ??= slotNeighbors(layers.biome, W, H)),
+      biomeWaters: () => (waters ??= touchingSlots(layers.biome, layers.territory, W, H, seas)),
+      nearestWater: (x, y) => {
+        // A ficha pergunta a cada tecla digitada: guarda por ponto.
+        const key = x + ',' + y
+        if (!nearestWater.has(key)) {
+          const hit = nearestSlot(layers.territory, W, H, x, y, seas, Math.round(W / 8))
+          nearestWater.set(key, hit ? { slot: hit.slot, km: km(x, y, hit.x, hit.y) } : null)
+        }
+        return nearestWater.get(key) ?? null
+      },
+      distanceKm: km,
+    }
+    // layerVersion entra de proposito: a pintura muda no lugar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layerVersion, layers, base, world.territories, meta.radiusKm])
 
   const palette: Palette = useMemo(() => {
     const maxT = world.territories.reduce((m, t) => Math.max(m, t.slot), 0)
@@ -775,16 +908,24 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   )
 
   /* ----------------------------------------------------------- rascunho */
+  /** As camadas das regioes em uso, em PNG (para o rascunho e o Salvar). */
+  const encodeRegions = useCallback(async (): Promise<Partial<Record<RegionLevel, Blob>>> => {
+    const levels = [...regionsUsed.current]
+    const blobs = await Promise.all(levels.map((l) => encodeLayer(regionLayers[l], base.width, base.height)))
+    return Object.fromEntries(levels.map((l, i) => [l, blobs[i]]))
+  }, [regionLayers, base])
+
   const scheduleDraft = useCallback(
     (nextWorld: World) => {
       if (draftTimer.current) clearTimeout(draftTimer.current)
       draftTimer.current = window.setTimeout(async () => {
         const withRelief = nextWorld.relief != null
-        const [terrain, territory, biome, relief] = await Promise.all([
+        const [terrain, territory, biome, relief, regions] = await Promise.all([
           encodeLayer(base.terrain, base.width, base.height),
           encodeLayer(layers.territory, base.width, base.height),
           encodeLayer(layers.biome, base.width, base.height),
           withRelief ? encodeLayer(layers.relief, base.width, base.height) : null,
+          encodeRegions(),
         ])
         const elevationBlob = withRelief ? await elevationPng.current : null
         await saveDraft(meta.id, {
@@ -794,6 +935,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           biome,
           relief,
           elevation: elevationBlob,
+          regions,
           baseRevision: meta.revision,
         })
         // O atlas mostra a edicao em andamento, antes do Salvar.
@@ -801,7 +943,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         if (thumb) await saveDraftThumb(meta.id, thumb)
       }, 4000)
     },
-    [base, layers, meta.id, meta.revision, makeThumbnail],
+    [base, layers, meta.id, meta.revision, makeThumbnail, encodeRegions],
   )
 
   const touch = useCallback(
@@ -849,10 +991,24 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       // Marca nova (ou costa nova): a altitude gerada ficou para tras.
       if (parts.some((p) => p.layer === 'relief') || (terrain && elevationRef.current)) setReliefStale(true)
       scheduleStats(parts)
+      const regionLevels = parts.flatMap((p) => (isRegionLayer(p.layer) && p.journal.size > 0 ? [p.layer] : []))
+      for (const l of regionLevels) regionsUsed.current.add(l)
+      if (regionLevels.length) refreshRegions(regionLevels)
       scheduleDraft(world)
     },
-    [pushHistory, scheduleStats, scheduleDraft, world],
+    [pushHistory, scheduleStats, scheduleDraft, world, refreshRegions],
   )
+
+  /**
+   * Um passo do desfazer que so muda a lista do mundo (estradas): sem pintura,
+   * so o jeito de voltar.
+   */
+  const pushWorldStep = useCallback((revert: (w: World) => World) => {
+    const step: { journal: Journal; layer: PaintLayer }[] = []
+    history.current.push(step)
+    worldUndo.current.set(step, revert)
+    setHistoryDepth(history.current.length)
+  }, [])
 
   const undo = useCallback(() => {
     const step = history.current.pop()
@@ -869,7 +1025,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       setReliefStale(true)
       setReliefVersion((v) => v + 1)
     }
-    mapRef.current?.repaint(area, terreno)
+    if (step.length) mapRef.current?.repaint(area, terreno)
+    const regionLevels = step.flatMap((p) => (isRegionLayer(p.layer) ? [p.layer] : []))
+    if (regionLevels.length) refreshRegions(regionLevels)
     setHistoryDepth(history.current.length)
     setDirty(true)
     if (terreno) setTerrainVersion((v) => v + 1)
@@ -887,7 +1045,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       setSelection((sel) => (sel?.kind === 'territory' && gone.has(sel.slot) ? null : sel))
       setPaletteVersion((v) => v + 1)
     }
-  }, [layerOf, base, scheduleStats, updateWorld])
+  }, [layerOf, base, scheduleStats, updateWorld, refreshRegions])
 
   /**
    * Arruma o mapa inteiro depois de uma mudanca de fase: um material que
@@ -1270,8 +1428,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         const stats = (next.kind === 'territory' ? territoryStats : biomeStats).get(next.slot)
         if (stats) mapRef.current?.frame(stats, next)
       }
+      if (next?.kind === 'region') {
+        const stats = regionInfo[next.level].stats.get(next.slot)
+        if (stats) mapRef.current?.frame(stats)
+      }
     },
-    [territoryStats, biomeStats],
+    [territoryStats, biomeStats, regionInfo],
   )
 
   const countSlivers = useCallback(() => {
@@ -1355,6 +1517,193 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     [updateWorld],
   )
 
+  /* -------------------------------------------------------------- regioes */
+  /** Mostra a visao Regioes no nivel dado (pintar uma regiao leva para la). */
+  const showRegionLevel = useCallback((level: RegionLevel) => {
+    setView((v) => (v.mode === 'regioes' && v.regionLevel === level ? v : { ...v, mode: 'regioes', regionLevel: level }))
+  }, [])
+
+  const createRegion = useCallback(
+    (level: RegionLevel) => {
+      updateWorld((w) => {
+        const regions = w.regions ?? []
+        const same = regions.filter((r) => r.level === level)
+        const slot = same.reduce((m, r) => Math.max(m, r.slot), 0) + 1
+        const colors = REGION_COLORS[level]
+        const region: Region = {
+          id: newId(),
+          slot,
+          level,
+          name: REGION_LEVEL_INFO[level].novo,
+          color: colors[same.length % colors.length]!,
+        }
+        setSelection({ kind: 'region', level, slot })
+        setActivePaint({ layer: level, slot })
+        setErasing(false)
+        // O balde pega o pais inteiro: e o jeito mais comum de montar uma regiao.
+        setTool('bucket')
+        return { ...w, regions: [...regions, region] }
+      })
+      showRegionLevel(level)
+      setPaletteVersion((v) => v + 1)
+    },
+    [updateWorld, showRegionLevel],
+  )
+
+  const updateRegion = useCallback(
+    (level: RegionLevel, slot: number, patch: Partial<Region>) => {
+      updateWorld((w) => ({
+        ...w,
+        regions: (w.regions ?? []).map((r) => (r.level === level && r.slot === slot ? { ...r, ...patch } : r)),
+      }))
+      if (patch.color) setPaletteVersion((v) => v + 1)
+    },
+    [updateWorld],
+  )
+
+  /** Excluir apaga tambem a tinta, como num pais. */
+  const deleteRegion = useCallback(
+    (level: RegionLevel, slot: number) => {
+      const journal = new Journal()
+      const dirtyRect = clearSlot(regionLayers[level], base.width, slot, journal)
+      pushHistory([{ journal, layer: level }])
+      updateWorld((w) => ({
+        ...w,
+        regions: (w.regions ?? []).filter((r) => !(r.level === level && r.slot === slot)),
+      }))
+      setSelection(null)
+      setActivePaint((p) => (p.layer === level && p.slot === slot ? { ...p, slot: 0 } : p))
+      if (dirtyRect) mapRef.current?.repaint(dirtyRect)
+      refreshRegions([level])
+      setPaletteVersion((v) => v + 1)
+    },
+    [regionLayers, base.width, pushHistory, updateWorld, refreshRegions],
+  )
+
+  /** Area em comum entre regioes e outro nivel (ou os paises), uma vez por versao da pintura. */
+  const regionOverlap = useMemo(() => {
+    const cache = new Map<string, Map<number, Map<number, number>>>()
+    return (level: RegionLevel, other: RegionLevel | 'territory') => {
+      const key = level + ':' + other
+      let hit = cache.get(key)
+      if (!hit) {
+        const b = other === 'territory' ? layers.territory : regionLayers[other]
+        hit = slotOverlap(regionLayers[level], b, base.width, base.height, rowArea)
+        cache.set(key, hit)
+      }
+      return hit
+    }
+    // regionInfo e layerVersion entram de proposito: as camadas mudam no lugar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regionInfo, layerVersion, layers, regionLayers, base, rowArea])
+
+  const regionAt = useCallback(
+    (level: RegionLevel, x: number, y: number) => {
+      const px = Math.floor(x)
+      const py = Math.floor(y)
+      if (px < 0 || py < 0 || px >= base.width || py >= base.height) return 0
+      return regionLayers[level][py * base.width + px]!
+    },
+    [regionLayers, base],
+  )
+
+  const regionStats = useMemo(
+    () => Object.fromEntries(REGION_LEVELS.map((l) => [l, regionInfo[l].stats])) as Record<RegionLevel, Map<number, SlotStats>>,
+    [regionInfo],
+  )
+
+  /* ------------------------------------------------------------- estradas */
+  const roadKm = useCallback(
+    (road: Road) => roadLengthKm(road.points, base.width, base.height, meta.radiusKm),
+    [base, meta.radiusKm],
+  )
+  const roadSlots = useCallback(
+    (road: Road) => slotsAlong(road.points, layers.territory, base.width, base.height),
+    // layerVersion: a pintura muda no lugar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layers, base, layerVersion],
+  )
+  const roadPois = useCallback(
+    (road: Road) => poisAlong(road.points, world.pois, ROAD_POI_TOL, base.width),
+    [world.pois, base.width],
+  )
+
+  const createRoad = useCallback(
+    (points: RoadPoint[]) => {
+      if (points.length < 2) return
+      const id = newId()
+      updateWorld((w) => {
+        const roads = w.roads ?? []
+        return { ...w, roads: [...roads, { id, name: 'Estrada ' + (roads.length + 1), points }] }
+      })
+      pushWorldStep((w) => ({ ...w, roads: (w.roads ?? []).filter((r) => r.id !== id) }))
+      setSelection({ kind: 'road', id })
+    },
+    [updateWorld, pushWorldStep],
+  )
+
+  const updateRoad = useCallback(
+    (id: string, patch: Partial<Road>) => {
+      updateWorld((w) => ({ ...w, roads: (w.roads ?? []).map((r) => (r.id === id ? { ...r, ...patch } : r)) }))
+    },
+    [updateWorld],
+  )
+
+  /** Mexer no tracado (arrastar ou criar vertice): um passo do desfazer. */
+  const setRoadPoints = useCallback(
+    (id: string, points: RoadPoint[]) => {
+      const before = (world.roads ?? []).find((r) => r.id === id)?.points
+      if (!before) return
+      updateRoad(id, { points })
+      pushWorldStep((w) => ({ ...w, roads: (w.roads ?? []).map((r) => (r.id === id ? { ...r, points: before } : r)) }))
+    },
+    [world.roads, updateRoad, pushWorldStep],
+  )
+
+  /** Corta a estrada no ponto clicado: dois trechos, cada um com a sua ficha. */
+  const cutRoad = useCallback(
+    (id: string, x: number, y: number) => {
+      const road = (world.roads ?? []).find((r) => r.id === id)
+      if (!road) return
+      const hit = nearestOnRoad(road.points, x, y, base.width)
+      const parts = hit && splitRoad(road, hit, newId())
+      if (!parts) {
+        setStatus('Na ponta da estrada não há o que cortar')
+        return
+      }
+      const [first, second] = parts
+      updateWorld((w) => {
+        const roads = w.roads ?? []
+        const at = roads.findIndex((r) => r.id === id)
+        return { ...w, roads: [...roads.slice(0, at), first, second, ...roads.slice(at + 1)] }
+      })
+      pushWorldStep((w) => ({
+        ...w,
+        roads: (w.roads ?? []).filter((r) => r.id !== second.id).map((r) => (r.id === id ? road : r)),
+      }))
+      setSelection({ kind: 'road', id: second.id })
+      setStatus('Estrada cortada: ' + first.name + ' e ' + second.name)
+    },
+    [world.roads, base.width, updateWorld, pushWorldStep],
+  )
+
+  const deleteRoad = useCallback(
+    (id: string) => {
+      const roads = world.roads ?? []
+      const at = roads.findIndex((r) => r.id === id)
+      const road = roads[at]
+      if (!road) return
+      updateWorld((w) => ({ ...w, roads: (w.roads ?? []).filter((r) => r.id !== id) }))
+      pushWorldStep((w) => {
+        const list = [...(w.roads ?? [])]
+        list.splice(Math.min(at, list.length), 0, road)
+        return { ...w, roads: list }
+      })
+      setSelection(null)
+    },
+    [world.roads, updateWorld, pushWorldStep],
+  )
+
   /* ---------------------------------------------------------- persistencia */
   const encodeAll = useCallback(
     () =>
@@ -1379,6 +1728,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         const withRelief = world.relief != null
         const relief = withRelief ? await encodeLayer(layers.relief, base.width, base.height) : null
         const elevationBlob = withRelief ? await elevationPng.current : null
+        const regionBlobs = await encodeRegions()
         const thumbnail = await makeThumbnail(world.materials)
         // Sobrescrever de proposito: pergunta a revisao atual e manda ela.
         const expectedRevision = overwrite
@@ -1393,9 +1743,11 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             territories,
             biomes: world.biomes,
             pois: world.pois,
+            regions: world.regions ?? [],
+            roads: world.roads ?? [],
             ...(withRelief ? { relief: world.relief } : {}),
           },
-          { terrain, territory, biome, thumbnail, relief, elevation: elevationBlob },
+          { terrain, territory, biome, thumbnail, relief, elevation: elevationBlob, regions: regionBlobs },
         )
         // Um rascunho agendado antes do Salvar nao pode ser gravado depois
         // dele: voltaria na proxima abertura como pendencia velha.
@@ -1433,6 +1785,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       recomputeStats,
       layers,
       base,
+      encodeRegions,
     ],
   )
 
@@ -1767,7 +2120,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.key === '1') setView((v) => ({ ...v, mode: 'biomas' }))
       if (event.key === '2') setView((v) => ({ ...v, mode: 'politica' }))
       if (event.key === '3') setView((v) => ({ ...v, mode: 'mista' }))
+      if (event.key === '4') setView((v) => ({ ...v, mode: 'regioes' }))
       if (!editing) return
+      if (event.key === 't') setTool('road')
       if (event.key === 'g') setTool('bucket')
       if (event.key === 'l') setTool('lasso')
       if (event.key === 'c') setTool('cut')
@@ -1781,6 +2136,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
       if (event.key === 'p') setProtect((v) => !v)
       if (event.key === 'r') toggleRelief()
       if (event.key === 'Delete' && selection?.kind === 'poi') deletePoi(selection.id)
+      if (event.key === 'Delete' && selection?.kind === 'road') deleteRoad(selection.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1789,6 +2145,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     undo,
     selection,
     deletePoi,
+    deleteRoad,
     isolated,
     globe,
     editing,
@@ -1801,6 +2158,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   ])
 
   /* -------------------------------------------------------------- paleta */
+  /** O globo e o recorte nao desenham regioes: na visao Regioes, mostram a politica. */
+  const globeMode = view.mode === 'regioes' ? 'politica' : view.mode
 
   /**
    * A textura do globo, montada na hora com a mesma receita do mapa. Com
@@ -1822,7 +2181,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) return null
     const scene = mapRef.current?.scene()
-    const flat = { mode: view.mode, showBorders: false, coastLine: false }
+    const flat = { mode: globeMode, showBorders: false, coastLine: false }
     if (scene) {
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'high'
@@ -1849,7 +2208,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(raw, 0, 0, canvas.width, canvas.height)
     return { canvas, vector: false }
-  }, [base, layers, palette, view.mode, world.materials])
+  }, [base, layers, palette, globeMode, world.materials])
 
   /**
    * A pele do globo em edicao: o mesmo composto do mapa, sem linhas (elas vao
@@ -1863,11 +2222,11 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         layers.territory,
         layers.biome,
         palette,
-        { mode: view.mode, showBorders: false, coastLine: false },
+        { mode: globeMode, showBorders: false, coastLine: false },
         rect ?? rectOf(0, 0, base.width - 1, base.height - 1),
       )
     },
-    [base, layers, palette, view.mode],
+    [base, layers, palette, globeMode],
   )
 
   /** Costa e fronteiras em vetor, para o globo projetar a cada quadro. */
@@ -1891,7 +2250,8 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
   /** Onde a tinta pode pegar, pelo que esta armado. */
   const stencil: Stencil = useMemo(() => {
     if (activePaint.layer === 'terrain') return null
-    if (activePaint.layer === 'biome') return PHASE_BIT.solid
+    // Regiao a mao livre so em terra; a agua entra pelo balde (o mar inteiro).
+    if (activePaint.layer === 'biome' || isRegionLayer(activePaint.layer)) return PHASE_BIT.solid
     if (activePaint.layer === 'relief') {
       // Marca de terra so pega no chao; de mar, so na agua. Apagar, nas duas.
       const info = reliefInfoOf(activePaint.slot)
@@ -1910,7 +2270,9 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         ? world.biomes.find((b) => b.slot === activePaint.slot)
         : activePaint.layer === 'terrain'
           ? world.materials.find((m) => m.code === activePaint.slot)
-          : undefined
+          : isRegionLayer(activePaint.layer)
+            ? (world.regions ?? []).find((r) => r.level === activePaint.layer && r.slot === activePaint.slot)
+            : undefined
   const activeLabel = reliefInfo ? reliefInfo.label : (activeEntity?.name ?? null)
   const activeColor = reliefInfo
     ? reliefInfo.color
@@ -1919,6 +2281,12 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
         ? activeEntity.color
         : BIOMES[activeEntity.type].color
       : null
+
+  /** O que a previa de um ponto no mapa precisa (a mesma das mencoes da ficha). */
+  const mentionEnv: MentionEnv = useMemo(
+    () => ({ world, territoryStats, biomeStats, poiOwners, biomeOverlap, placeClimate, regionStats, roadKm }),
+    [world, territoryStats, biomeStats, poiOwners, biomeOverlap, placeClimate, regionStats, roadKm],
+  )
 
   // O recorte so existe se o territorio ja tem tinta no mapa: sem pixels nao
   // ha o que mostrar, e a bbox nem seria medida.
@@ -2033,6 +2401,14 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           overlay={overlay}
           hoverInfo={reliefMode ? reliefHover : undefined}
           hoverClimate={climateHover}
+          mentionEnv={mentionEnv}
+          regionLayers={regionLayers}
+          regionInfo={regionInfo}
+          regions={world.regions ?? []}
+          roads={world.roads ?? []}
+          onCreateRoad={createRoad}
+          onRoadPoints={setRoadPoints}
+          onCutRoad={cutRoad}
         />
 
         {globe && (
@@ -2060,6 +2436,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
             territoryStats={territoryStats}
             showLabels={showLabels}
             selectedSlot={selection?.kind === 'territory' ? selection.slot : null}
+            selectedPoi={selection?.kind === 'poi' ? selection.id : null}
             // O painel fica a vista ao lado do globo: a ficha abre ali mesmo.
             onSelectPoi={(id) => setSelection({ kind: 'poi', id })}
             hoverInfo={globeHover}
@@ -2091,14 +2468,16 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
               activePaint.layer === 'relief' ||
               (tool === 'cut' && activePaint.slot === 0)
                 ? null
-                : activePaint.layer
+                : isRegionLayer(activePaint.layer)
+                  ? 'region'
+                  : activePaint.layer
             }
             protect={protect}
             onProtect={setProtect}
             raised={globe}
             cutMode={cutMode}
             onCutMode={setCutMode}
-            cutTarget={cutLayer(activePaint.layer)}
+            cutTarget={isRegionLayer(activePaint.layer) ? 'region' : (cutLayer(activePaint.layer) as 'territory' | 'biome' | 'relief')}
           />
         )}
 
@@ -2141,6 +2520,14 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onPaintWith={(layer, slot) => {
             setActivePaint({ layer, slot })
             setErasing(false)
+            // Regiao: o balde (pega o pais inteiro), na visao das regioes. O
+            // resto volta da visao Regioes, onde a pintura de pais nao aparece.
+            if (isRegionLayer(layer)) {
+              setTool('bucket')
+              showRegionLevel(layer)
+              return
+            }
+            setView((v) => (v.mode === 'regioes' ? { ...v, mode: lastMode.current } : v))
             // Escolher o que pintar (pais, bioma, material) ja arma o laco.
             setTool('lasso')
           }}
@@ -2149,6 +2536,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onCreateTerritory={createTerritory}
           onCreateBiome={createBiome}
           placeClimate={placeClimate}
+          places={places}
           onUpdateTerritory={updateTerritory}
           hydroAuto={hydroAuto}
           onHydroAuto={setHydroAuto}
@@ -2165,7 +2553,22 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           onDeleteMaterial={deleteMaterial}
           placingPoi={placingPoi}
           onPlacingPoi={armPoi}
-
+          regionStats={regionStats}
+          regionOverlap={regionOverlap}
+          regionAt={regionAt}
+          onCreateRegion={createRegion}
+          onUpdateRegion={updateRegion}
+          onDeleteRegion={deleteRegion}
+          onDrawRoad={() => {
+            setSelection(null)
+            setTool('road')
+          }}
+          drawingRoad={editing && tool === 'road'}
+          onUpdateRoad={updateRoad}
+          onDeleteRoad={deleteRoad}
+          roadKm={roadKm}
+          roadSlots={roadSlots}
+          roadPois={roadPois}
         />
         )}
       </div>
@@ -2175,7 +2578,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           base={base}
           territory={layers.territory}
           biome={layers.biome}
-          view={view}
+          view={view.mode === 'regioes' ? { ...view, mode: 'politica' } : view}
           materials={world.materials}
           ground={mapRef.current?.ground() ?? null}
           km2={isolatedStats.km2}
@@ -2184,6 +2587,7 @@ function Editor({ body, onReload }: { body: LoadedBody; onReload: () => void }) 
           neighbors={territoryNeighbors.get(isolatedEntity.slot) ?? NO_NEIGHBORS}
           biomes={world.biomes}
           pois={isolatedPois}
+          roads={world.roads ?? []}
           onClose={() => setIsolated(null)}
           onSelectPoi={(id) => {
             setIsolated(null)

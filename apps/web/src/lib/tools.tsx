@@ -1,4 +1,5 @@
-import type { CutMode, PaintLayer, Tool } from '../types'
+import { REGION_LEVELS } from '@valenzia/shared'
+import type { CutMode, PaintLayer, RegionLevel, Tool } from '../types'
 
 export interface ToolInfo {
   id: Tool
@@ -97,6 +98,19 @@ export const TOOLS: ToolInfo[] = [
       </>
     ),
   },
+  {
+    id: 'road',
+    label: 'Estrada',
+    hint: 'Clique a cada curva; Enter ou duplo clique termina. Com uma estrada selecionada, arraste os vértices',
+    shortcut: 'T',
+    icon: (
+      <g {...stroke}>
+        <path d="M3.5 19c3-1 3.5-5 7-6.5s6.5 0 9.5-6" strokeDasharray="3 2.4" />
+        <circle cx="3.5" cy="19" r="1.4" fill="currentColor" stroke="none" />
+        <circle cx="20" cy="6.5" r="1.4" fill="currentColor" stroke="none" />
+      </g>
+    ),
+  },
 ]
 
 export const TOOL_BY_ID = new Map(TOOLS.map((t) => [t.id, t]))
@@ -116,6 +130,13 @@ export function gestureOf(tool: Tool, cutMode: CutMode): 'area' | 'stroke' | nul
  * no modo Relevo; senao os territorios (paises, mares, zonas). O terreno nao
  * se corta -- todo pixel e de algum material.
  */
-export function cutLayer(paintLayer: PaintLayer): 'territory' | 'biome' | 'relief' {
-  return paintLayer === 'biome' || paintLayer === 'relief' ? paintLayer : 'territory'
+export function cutLayer(paintLayer: PaintLayer): 'territory' | 'biome' | 'relief' | RegionLevel {
+  if (paintLayer === 'biome' || paintLayer === 'relief') return paintLayer
+  if (isRegionLayer(paintLayer)) return paintLayer
+  return 'territory'
+}
+
+/** A camada e de um nivel de regiao (continente, regiao, sub-regiao)? */
+export function isRegionLayer(layer: PaintLayer): layer is RegionLevel {
+  return (REGION_LEVELS as readonly string[]).includes(layer)
 }

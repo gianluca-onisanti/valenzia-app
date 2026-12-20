@@ -1,5 +1,5 @@
 import { isUuid, parsePopulation, slug, type Material } from '@valenzia/shared'
-import type { BiomeArea, Poi, Territory, World } from '../types'
+import type { BiomeArea, Poi, Region, RegionLevel, Road, Territory, World } from '../types'
 import { UnsupportedPng, decodeLayerPng, encodeLayerPng } from './png'
 
 export { slug }
@@ -44,6 +44,8 @@ export function normalizeWorld(raw: Partial<World>, fallbackMaterials: Material[
     territories: (fix(raw.territories) as Territory[]).map(fixPopulation),
     biomes: fix(raw.biomes) as BiomeArea[],
     pois: fix(raw.pois) as Poi[],
+    regions: fix(raw.regions) as Region[],
+    roads: fix(raw.roads) as Road[],
     relief: raw.relief ?? null,
   }
 }
@@ -213,6 +215,8 @@ export interface Draft {
   /** O relevo, se o modo Relevo ja foi usado neste mapa. */
   relief?: Blob | null
   elevation?: Blob | null
+  /** As camadas das regioes em uso. */
+  regions?: Partial<Record<RegionLevel, Blob>>
   /** A revisao do servidor sobre a qual o rascunho foi feito. */
   baseRevision: number
   savedAt: number

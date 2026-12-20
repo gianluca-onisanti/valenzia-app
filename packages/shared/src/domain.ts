@@ -266,6 +266,46 @@ export interface Poi {
   descricao?: string
 }
 
+/* ------------------------------------------------- regioes e estradas */
+
+/**
+ * Os tres niveis de regiao. Cada nivel e uma camada raster propria: dentro
+ * dele um pixel tem um dono so, mas entre niveis tudo se sobrepoe -- uma
+ * regiao pode estar em dois continentes sem que um apague o outro.
+ */
+export type RegionLevel = 'continente' | 'regiao' | 'subregiao'
+
+export const REGION_LEVELS: readonly RegionLevel[] = ['continente', 'regiao', 'subregiao']
+
+export const REGION_LEVEL_INFO: Record<RegionLevel, { label: string; plural: string; novo: string }> = {
+  continente: { label: 'Continente', plural: 'Continentes', novo: 'Novo continente' },
+  regiao: { label: 'Região', plural: 'Regiões', novo: 'Nova região' },
+  subregiao: { label: 'Sub-região', plural: 'Sub-regiões', novo: 'Nova sub-região' },
+}
+
+/** Continente, regiao ou sub-regiao. O `slot` vale dentro do proprio nivel. */
+export interface Region {
+  id: string
+  slot: number
+  level: RegionLevel
+  name: string
+  color: string
+  descricao?: string
+  /** Posicao do rotulo em coordenadas da imagem; sem isso, usa o centro. */
+  labelPos?: [number, number]
+}
+
+/**
+ * Uma estrada: so ilustrativa, marca por onde da para andar com seguranca.
+ * Os pontos sao pixels da imagem do mapa, em ordem.
+ */
+export interface Road {
+  id: string
+  name: string
+  points: [number, number][]
+  descricao?: string
+}
+
 /* -------------------------------------------------------------- corpos */
 
 export type BodyOrigin = 'image' | 'blank'
@@ -274,11 +314,19 @@ export type BodyOrigin = 'image' | 'blank'
  * As camadas raster de um corpo: as tres de sempre, que todo corpo tem, e as
  * do relevo (as marcas e a altitude gerada), que so existem depois de usadas.
  */
-export type LayerKind = 'terrain' | 'territory' | 'biome' | 'relief' | 'elevation'
+export type LayerKind =
+  | 'terrain'
+  | 'territory'
+  | 'biome'
+  | 'relief'
+  | 'elevation'
+  | 'continente'
+  | 'regiao'
+  | 'subregiao'
 
 export const LAYER_KINDS = ['terrain', 'territory', 'biome'] as const
 
-export const OPTIONAL_LAYER_KINDS = ['relief', 'elevation'] as const
+export const OPTIONAL_LAYER_KINDS = ['relief', 'elevation', 'continente', 'regiao', 'subregiao'] as const
 
 export const ALL_LAYER_KINDS: readonly LayerKind[] = [...LAYER_KINDS, ...OPTIONAL_LAYER_KINDS]
 
@@ -355,6 +403,9 @@ export interface WorldContent {
   territories: Territory[]
   biomes: BiomeArea[]
   pois: Poi[]
+  /** Continentes, regioes e sub-regioes (ausente em arquivos antigos). */
+  regions?: Region[]
+  roads?: Road[]
   /** Os botoes do gerador de relevo; null enquanto nunca foi usado. */
   relief?: ReliefSettings | null
 }
@@ -364,6 +415,8 @@ export interface BodyDocument extends BodyMeta {
   territories: Territory[]
   biomes: BiomeArea[]
   pois: Poi[]
+  regions: Region[]
+  roads: Road[]
   relief: ReliefSettings | null
 }
 

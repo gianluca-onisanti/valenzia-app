@@ -4,6 +4,7 @@ import type {
   CreateBlankInput,
   LayerKind,
   PatchBodyInput,
+  RegionLevel,
   ReprojectInput,
   SaveDocumentInput,
 } from '@valenzia/shared'
@@ -121,6 +122,8 @@ export const api = {
       /** As do relevo so vao se existirem (o modo Relevo ja foi usado). */
       relief?: Blob | null
       elevation?: Blob | null
+      /** As camadas das regioes que existem (pintadas ou ja gravadas). */
+      regions?: Partial<Record<RegionLevel, Blob>>
       thumbnail?: Blob | null
     },
   ) {
@@ -132,6 +135,9 @@ export const api = {
     form.append('biome', files.biome, 'biome.png')
     if (files.relief) form.append('relief', files.relief, 'relief.png')
     if (files.elevation) form.append('elevation', files.elevation, 'elevation.png')
+    for (const [level, blob] of Object.entries(files.regions ?? {})) {
+      if (blob) form.append(level, blob, level + '.png')
+    }
     if (files.thumbnail) form.append('thumbnail', files.thumbnail, 'thumbnail.png')
     return request<BodyDocument>('/bodies/' + id + '/document', { method: 'PUT', body: form })
   },

@@ -8,7 +8,7 @@ interface ToolDockProps {
   brushSize: number
   onBrushSize: (size: number) => void
   /** Camada armada, se a protecao vale para ela (no terreno, nao). */
-  protectLayer: 'territory' | 'biome' | null
+  protectLayer: 'territory' | 'biome' | 'region' | null
   protect: boolean
   onProtect: (on: boolean) => void
   /** Sobe um pouco: por cima do globo, para nao cobrir o rodape dele. */
@@ -16,7 +16,7 @@ interface ToolDockProps {
   cutMode: CutMode
   onCutMode: (mode: CutMode) => void
   /** O que o corte solta: territorios ou biomas. */
-  cutTarget: 'territory' | 'biome' | 'relief'
+  cutTarget: 'territory' | 'biome' | 'relief' | 'region'
 }
 
 /** Ferramentas que pintam area: e nelas que a protecao faz diferenca. */
@@ -106,7 +106,9 @@ export function ToolDock({
             title={
               protectLayer === 'territory'
                 ? 'Pinta por cima de tudo: bom para criar um estado dentro de um país'
-                : 'Pinta por cima de qualquer bioma'
+                : protectLayer === 'region'
+                  ? 'Pinta por cima de outra região do mesmo nível'
+                  : 'Pinta por cima de qualquer bioma'
             }
           >
             Sobrepor
@@ -119,7 +121,9 @@ export function ToolDock({
             title={
               protectLayer === 'territory'
                 ? 'Só pinta onde não há país: a tinta para na fronteira do vizinho'
-                : 'Só pinta onde não há bioma: a tinta para na borda do vizinho'
+                : protectLayer === 'region'
+                  ? 'Só pinta onde não há região deste nível: para na borda da vizinha'
+                  : 'Só pinta onde não há bioma: a tinta para na borda do vizinho'
             }
           >
             Preservar
@@ -139,12 +143,14 @@ export function ToolDock({
               ? 'biomas'
               : cutTarget === 'relief'
                 ? 'marcas de relevo (voltam a automático)'
-                : 'territórios (países, águas, zonas)') +
+                : cutTarget === 'region'
+                  ? 'a região armada (o chão sai dela, os países ficam)'
+                  : 'territórios (países, águas, zonas)') +
             ': o que for cortado vira área livre'
           }
         >
           <span className="small muted dock-cut-label">
-            Cortar {cutTarget === 'biome' ? 'biomas' : cutTarget === 'relief' ? 'relevo' : 'territorios'}
+            Cortar {cutTarget === 'biome' ? 'biomas' : cutTarget === 'relief' ? 'relevo' : cutTarget === 'region' ? 'regiões' : 'territorios'}
           </span>
           <button
             role="radio"

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { HYDRO_INFO, formatKm2, formatPopulation } from '@valenzia/shared'
-import type { BiomeArea, Poi, Selection, Territory, World } from '../types'
+import { HYDRO_INFO, REGION_LEVELS, REGION_LEVEL_INFO, formatKm2, formatPopulation } from '@valenzia/shared'
+import type { BiomeArea, Poi, Region, RegionLevel, Road, Selection, Territory, World } from '../types'
 import type { SlotStats } from './MapView'
 import { BIOMES } from '../lib/biomes'
 import { POI_TYPES } from '../lib/poiTypes'
@@ -11,12 +11,16 @@ import { fold } from './ListFilters'
  * Mencoes no texto da historia: "@[Nome](t:uuid)". O id prende a mencao ao
  * lugar -- renomear nao quebra, e a ficha mostra sempre o nome atual. O nome
  * gravado so serve se o lugar for apagado (aparece riscado).
- *   t = territorio (pais, agua, zona), b = area de bioma, p = ponto.
+ *   t = territorio (pais, agua, zona), b = area de bioma, p = ponto,
+ *   r = regiao (continente, regiao, sub-regiao), e = estrada.
  */
 
-export type MentionKind = 't' | 'b' | 'p'
+export type MentionKind = 't' | 'b' | 'p' | 'r' | 'e'
 
-const TOKEN = /@\[([^\]\n]{0,200})\]\(([tbp]):([A-Za-z0-9_-]{1,64})\)/g
+const TOKEN = /@\[([^\]\n]{0,200})\]\(([tbpre]):([A-Za-z0-9_-]{1,64})\)/g
+
+/** A cor das estradas no mapa (ver roads.ts), tambem a do link. */
+export const ROAD_COLOR = '#a3241a'
 
 export type Segment = string | { kind: MentionKind; id: string; label: string }
 
@@ -44,6 +48,10 @@ export interface MentionEnv {
   poiOwners: Map<string, number>
   biomeOverlap: () => Map<number, Map<number, number>>
   placeClimate?: ((x: number, y: number) => string | null) | null
+  /** Area e caixa de cada regiao, por nivel. */
+  regionStats?: Record<RegionLevel, Map<number, SlotStats>>
+  /** O comprimento de uma estrada, em km. */
+  roadKm?: (road: Road) => number
 }
 
 type Target = NonNullable<Selection>
@@ -55,6 +63,8 @@ interface Resolved {
   t?: Territory
   b?: BiomeArea
   p?: Poi
+  r?: Region
+  road?: Road
 }
 
 export function resolveMention(world: World, kind: MentionKind, id: string): Resolved | null {
@@ -66,6 +76,14 @@ export function resolveMention(world: World, kind: MentionKind, id: string): Res
     const b = world.biomes.find((x) => x.id === id)
     return b ? { name: b.name, color: BIOMES[b.type].color, target: { kind: 'biome', slot: b.slot }, b } : null
   }
+  if (kind === 'r') {
+    const r = (world.regions ?? []).find((x) => x.id === id)
+    return r ? { name: r.name, color: r.color, target: { kind: 'region', level: r.level, slot: r.slot }, r } : null
+  }
+  if (kind === 'e') {
+    const road = (world.roads ?? []).find((x) => x.id === id)
+    return road ? { name: road.name, color: ROAD_COLOR, target: { kind: 'road', id: road.id }, road } : null
+  }
   const p = world.pois.find((x) => x.id === id)
   return p ? { name: p.name, color: POI_TYPES[p.type].color, target: { kind: 'poi', id: p.id }, p } : null
 }
@@ -75,6 +93,23 @@ export function plainMentions(text: string, world: World): string {
   return splitMentions(text)
     .map((s) => (typeof s === 'string' ? s : (resolveMention(world, s.kind, s.id)?.name ?? s.label)))
     .join('')
+}
+
+/** Quem cita o lugar `id` no proprio texto: o "Mencionado em" da ficha. */
+export function citing(world: World, id: string): { kind: MentionKind; id: string; name: string }[] {
+  const out: { kind: MentionKind; id: string; name: string }[] = []
+  const needle = ':' + id + ')'
+  const check = (kind: MentionKind, item: { id: string; name: string; descricao?: string }) => {
+    if (item.id === id || !item.descricao?.includes(needle)) return
+    if (splitMentions(item.descricao).some((s) => typeof s !== 'string' && s.id === id))
+      out.push({ kind, id: item.id, name: item.name })
+  }
+  for (const t of world.territories) check('t', t)
+  for (const p of world.pois) check('p', p)
+  for (const b of world.biomes) check('b', b)
+  for (const r of world.regions ?? []) check('r', r)
+  for (const road of world.roads ?? []) check('e', road)
+  return out
 }
 
 /* ------------------------------------------------------------- opcoes */
@@ -112,6 +147,14 @@ export function poiOption(p: Poi): MentionOption {
   return { kind: 'p', id: p.id, name: p.name, color: POI_TYPES[p.type].color, hint: POI_TYPES[p.type].label }
 }
 
+export function regionOption(r: Region): MentionOption {
+  return { kind: 'r', id: r.id, name: r.name, color: r.color, hint: REGION_LEVEL_INFO[r.level].label }
+}
+
+export function roadOption(road: Road): MentionOption {
+  return { kind: 'e', id: road.id, name: road.name, color: ROAD_COLOR, hint: 'Estrada' }
+}
+
 /** Tudo que da para mencionar no mapa, por grupo (o "@@"). */
 function everything(world: World, selfId?: string): MentionGroup[] {
   const groups: MentionGroup[] = (['country', 'sea', 'zone'] as const).map((kind) => ({
@@ -120,6 +163,13 @@ function everything(world: World, selfId?: string): MentionGroup[] {
   }))
   groups.push({ label: 'Pontos', items: world.pois.map(poiOption) })
   groups.push({ label: 'Biomas', items: world.biomes.map(biomeOption) })
+  for (const level of REGION_LEVELS) {
+    groups.push({
+      label: REGION_LEVEL_INFO[level].plural,
+      items: (world.regions ?? []).filter((r) => r.level === level && r.id !== selfId).map(regionOption),
+    })
+  }
+  groups.push({ label: 'Estradas', items: (world.roads ?? []).filter((r) => r.id !== selfId).map(roadOption) })
   return groups
 }
 
@@ -197,6 +247,15 @@ function MentionCard({
     const climate = env.placeClimate?.(Math.round(p.x), Math.round(p.y))
     if (climate) lines.push(climate)
     text = snippet(p.descricao, world)
+  } else if (r?.r) {
+    const region = r.r
+    const km2 = env.regionStats?.[region.level].get(region.slot)?.km2
+    sub = REGION_LEVEL_INFO[region.level].label + (km2 ? ' · ' + formatKm2(km2) : '')
+    text = snippet(region.descricao, world)
+  } else if (r?.road) {
+    const km = env.roadKm?.(r.road)
+    sub = 'Estrada' + (km ? ' · ' + Math.round(km).toLocaleString('pt-BR') + ' km' : '')
+    text = snippet(r.road.descricao, world)
   }
 
   // Embaixo do link; sem espaco, em cima. Nunca para fora da janela.
@@ -233,9 +292,9 @@ function MentionCard({
 
 /**
  * Mostra a previa ao parar o mouse sobre uma mencao ([data-mention]) dentro
- * do elemento que recebe os handlers.
+ * do elemento que recebe os handlers. Serve tambem aos pontos do mapa.
  */
-function useMentionHover(env: MentionEnv) {
+export function useMentionHover(env: MentionEnv) {
   const [hover, setHover] = useState<{ kind: MentionKind; id: string; label: string; rect: DOMRect } | null>(null)
   const timer = useRef(0)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -243,11 +302,14 @@ function useMentionHover(env: MentionEnv) {
     if (!hover) return
     // Rolar ou clicar tira a previa do lugar: some.
     const hide = () => setHover(null)
+    // Rolar, clicar ou dar zoom no mapa tira a previa do lugar: some.
     window.addEventListener('scroll', hide, true)
     window.addEventListener('pointerdown', hide, true)
+    window.addEventListener('wheel', hide, true)
     return () => {
       window.removeEventListener('scroll', hide, true)
       window.removeEventListener('pointerdown', hide, true)
+      window.removeEventListener('wheel', hide, true)
     }
   }, [hover])
   const mentionAt = (node: EventTarget | null) =>

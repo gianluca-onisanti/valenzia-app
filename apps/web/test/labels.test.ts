@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { labelAnchors, labelSize, layoutLabels, type CountryLabelIn } from '../src/lib/labels'
+import { declutterPois, labelAnchors, labelSize, layoutLabels, type CountryLabelIn } from '../src/lib/labels'
 
 function paint(layer: Uint16Array, w: number, x0: number, y0: number, x1: number, y1: number, v: number) {
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) layer[y * w + x] = v
@@ -114,15 +114,66 @@ describe('layoutLabels', () => {
     expect(out.countries[0].lines.length).toBe(2)
   })
 
-  it('nome de ponto troca de lado quando o da direita esta ocupado, e some se nao cabe', () => {
+  it('nome de ponto troca de lado quando o da direita esta ocupado, sobe se os dois lados estao', () => {
     const pois = [
       { id: 'a', name: 'Capital', x: 500, y: 100, rank: 0, selected: false },
-      { id: 'b', name: 'Forte', x: 640, y: 100, rank: 4, selected: false },
-      { id: 'c', name: 'Ruina', x: 610, y: 100, rank: 5, selected: false },
+      { id: 'b', name: 'Forte', x: 630, y: 100, rank: 4, selected: false },
+      { id: 'c', name: 'Ruina', x: 600, y: 100, rank: 5, selected: false },
     ]
     const out = layoutLabels([], pois, view, measure, (t) => t.length * 7)
     expect(out.poiSides.get('a')).toBe('right')
     expect(out.poiSides.get('b')).toBe('right')
+    expect(out.poiSides.get('c')).toBe('top')
+  })
+
+  it('nome de ponto some quando nenhum dos quatro lados cabe', () => {
+    const pois = [
+      { id: 'a', name: 'Capital', x: 500, y: 100, rank: 0, selected: false },
+      { id: 'b', name: 'Forte', x: 630, y: 100, rank: 4, selected: false },
+      { id: 'c', name: 'Ruina', x: 600, y: 100, rank: 5, selected: false },
+      { id: 'd', name: 'X', x: 600, y: 76, rank: 6, selected: false },
+      { id: 'e', name: 'Y', x: 600, y: 124, rank: 6, selected: false },
+    ]
+    const out = layoutLabels([], pois, view, measure, (t) => t.length * 7)
     expect(out.poiSides.get('c')).toBe(null)
   })
+
+  it('a capital mede o nome com a fonte dela', () => {
+    const seen: boolean[] = []
+    layoutLabels(
+      [],
+      [{ id: 'a', name: 'Sede', x: 100, y: 100, rank: 0, selected: false, capital: true }],
+      view,
+      measure,
+      (t, capital) => {
+        seen.push(capital)
+        return t.length * 7
+      },
+    )
+    expect(seen).toEqual([true])
+  })
 })
+
+describe('declutterPois', () => {
+  const mark = (id: string, x: number, rank: number, selected = false) => ({ id, x, y: 100, half: 5, rank, selected })
+
+  it('dois pontos a 3 px: fica o mais importante, o outro vira +1', () => {
+    const out = declutterPois([mark('cidia', 103, 102), mark('vermont', 100, 102), mark('sede', 300, 100)])
+    // Mesmo nivel: o id decide, e nao a ordem de chegada.
+    expect([...out.kept].sort()).toEqual(['cidia', 'sede'])
+    expect(out.hidden.get('cidia')).toEqual(['vermont'])
+    expect(out.hidden.has('sede')).toBe(false)
+  })
+
+  it('a capital ganha da cidade, e o selecionado ganha de todos', () => {
+    expect([...declutterPois([mark('c', 100, 102), mark('k', 104, 100)]).kept]).toEqual(['k'])
+    const sel = declutterPois([mark('c', 100, 102, true), mark('k', 104, 100)])
+    expect([...sel.kept]).toEqual(['c'])
+    expect(sel.hidden.get('c')).toEqual(['k'])
+  })
+
+  it('longe o bastante, os dois ficam', () => {
+    expect(declutterPois([mark('a', 100, 102), mark('b', 113, 102)]).kept.size).toBe(2)
+  })
+})
+

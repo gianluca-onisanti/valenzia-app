@@ -26,7 +26,16 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 export const bodyOrigin = pgEnum('body_origin', ['image', 'blank'])
 export const sourceProjection = pgEnum('source_projection', ['equirect', 'mercator'])
 export const phase = pgEnum('material_phase', ['solid', 'liquid', 'gas'])
-export const layerKind = pgEnum('layer_kind', ['terrain', 'territory', 'biome', 'relief', 'elevation'])
+export const layerKind = pgEnum('layer_kind', [
+  'terrain',
+  'territory',
+  'biome',
+  'relief',
+  'elevation',
+  'continente',
+  'regiao',
+  'subregiao',
+])
 export const territoryKind = pgEnum('territory_kind', ['country', 'sea', 'zone'])
 
 const timestamps = {
@@ -168,4 +177,43 @@ export const pois = pgTable(
     descricao: text('descricao'),
   },
   (t) => [index('pois_body_idx').on(t.bodyId)],
+)
+
+/**
+ * Continentes, regioes e sub-regioes. Cada nivel tem a sua camada raster
+ * (layer_kind 'continente', 'regiao', 'subregiao'); o slot vale dentro dele.
+ */
+export const regions = pgTable(
+  'regions',
+  {
+    id: uuid('id').primaryKey(),
+    bodyId: uuid('body_id')
+      .notNull()
+      .references(() => bodies.id, { onDelete: 'cascade' }),
+    level: text('level').notNull(),
+    slot: integer('slot').notNull(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+    descricao: text('descricao'),
+    labelX: real('label_x'),
+    labelY: real('label_y'),
+  },
+  (t) => [unique('regions_body_level_slot').on(t.bodyId, t.level, t.slot)],
+)
+
+/** Estradas: uma linha de pontos em pixels do mapa. */
+export const roads = pgTable(
+  'roads',
+  {
+    id: uuid('id').primaryKey(),
+    bodyId: uuid('body_id')
+      .notNull()
+      .references(() => bodies.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    points: jsonb('points').$type<[number, number][]>().notNull(),
+    descricao: text('descricao'),
+  },
+  (t) => [index('roads_body_idx').on(t.bodyId)],
 )

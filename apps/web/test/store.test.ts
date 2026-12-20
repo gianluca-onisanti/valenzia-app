@@ -20,4 +20,10 @@ describe('rascunho e materiais do servidor', () => {
     const outroGelo: Material = { ...gelo, code: 5 }
     expect(normalizeWorld({ materials: [mar, terra, outroGelo] }, [mar, terra, gelo]).materials).toHaveLength(3)
   })
+
+  it('mundo antigo, sem regioes nem estradas, ganha as listas vazias', () => {
+    const world = normalizeWorld({ materials: [mar, terra] }, [mar, terra])
+    expect(world.regions).toEqual([])
+    expect(world.roads).toEqual([])
+  })
 })

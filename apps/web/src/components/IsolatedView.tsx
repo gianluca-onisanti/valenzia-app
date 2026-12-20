@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PHASE_BIT, formatKm2 } from '@valenzia/shared'
-import type { BiomeArea, BiomeType, Material, Poi, Territory } from '../types'
+import type { BiomeArea, BiomeType, Material, Poi, Road, Territory } from '../types'
 import { hexToRgb, rollColumns, seamShift, type MapBase, type ViewMode, type ViewOptions } from '../lib/layers'
 import { traceLayer } from '../lib/trace'
 import { drawScene, sceneToSvg, strokePath, toShape, type Scene, type SceneEntry } from '../lib/vectorPaint'
 import { BIOMES } from '../lib/biomes'
-import { POI_TYPES } from '../lib/poiTypes'
+import { POI_TYPES, PoiMark, poiRank } from '../lib/poiTypes'
+import { declutterPois } from '../lib/labels'
 import { downloadBlob, slug } from '../lib/store'
 import { BiomeMix } from './BiomeMix'
 
@@ -28,6 +29,8 @@ interface IsolatedViewProps {
   biomes: BiomeArea[]
   /** Pontos que caem dentro deste territorio. */
   pois: Poi[]
+  /** As estradas: no recorte aparecem sempre, cortadas na fronteira. */
+  roads: Road[]
   onClose: () => void
   onSelectPoi: (id: string) => void
 }
@@ -43,6 +46,50 @@ const WATER: [number, number, number] = [36, 52, 64]
 const OUTSIDE = '#0b1016'
 const NEIGHBOR_BORDER = 'rgba(18, 24, 30, 0.85)'
 const BORDER_PX = 1.2
+
+/** As estradas, como no mapa: tracejado vermelho fino com um halo creme. */
+const ROAD_COLOR = '#a3241a'
+const ROAD_HALO = 'rgba(255,248,232,0.75)'
+const ROAD_PX = 1.3
+
+/**
+ * As estradas no recorte, so dentro do territorio (clip). Os pontos ja vem
+ * continuos (uma estrada que cruza a emenda passa de W); o recorte girado
+ * pede o mesmo giro, e as copias de lado pegam o que sobrou do outro lado.
+ */
+function drawRoads(
+  ctx: CanvasRenderingContext2D,
+  roads: Road[],
+  clip: Path2D,
+  shift: number,
+  W: number,
+  px: number,
+) {
+  if (!roads.length) return
+  ctx.save()
+  ctx.clip(clip)
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  for (const off of [-2 * W, -W, 0, W, 2 * W]) {
+    for (const road of roads) {
+      if (road.points.length < 2) continue
+      const path = new Path2D()
+      road.points.forEach(([x, y], i) => {
+        if (i === 0) path.moveTo(x - shift + off, y)
+        else path.lineTo(x - shift + off, y)
+      })
+      ctx.setLineDash([])
+      ctx.strokeStyle = ROAD_HALO
+      ctx.lineWidth = ROAD_PX * px + 1.3 * px
+      ctx.stroke(path)
+      ctx.setLineDash([5 * px, 4 * px])
+      ctx.strokeStyle = ROAD_COLOR
+      ctx.lineWidth = ROAD_PX * px
+      ctx.stroke(path)
+    }
+  }
+  ctx.restore()
+}
 
 const rgb = (c: [number, number, number]) => 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'
 
@@ -260,6 +307,7 @@ export function IsolatedView(props: IsolatedViewProps) {
         selection: null,
         only: entity.slot,
       })
+      drawRoads(ctx, props.roads, scene.territories[0].shape.path, rolled.shift, W, dpr / t)
       return
     }
 
@@ -324,8 +372,9 @@ export function IsolatedView(props: IsolatedViewProps) {
       selection: null,
       only: entity.slot,
     })
+    drawRoads(ctx, props.roads, own, rolled.shift, W, dpr / t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene, frame, backdrop, traced, mode, framing, props.view.showBorders, base, entity.slot])
+  }, [scene, frame, backdrop, traced, mode, framing, props.view.showBorders, base, entity.slot, props.roads])
 
   /**
    * A mistura de biomas dentro das fronteiras, por tipo, lida da pintura. Cada
@@ -393,6 +442,33 @@ export function IsolatedView(props: IsolatedViewProps) {
     downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), slug(entity.name) + '.svg')
   }
 
+
+  /**
+   * Os pontos no recorte, com o simbolo de atlas. Os que se encostam: fica o
+   * mais importante, e o nome dele diz quantos estao ali ("+N").
+   */
+  const isoPois = (() => {
+    if (!showPois || !frame) return null
+    const at = props.pois.map((poi) => ({
+      poi,
+      x: (rollX(poi.x) - frame.x0) * frame.scale,
+      y: (poi.y - frame.y0) * frame.scale,
+    }))
+    const { kept, hidden } = declutterPois(
+      at.map((a) => ({
+        id: a.poi.id,
+        x: a.x,
+        y: a.y,
+        half: POI_TYPES[a.poi.type].size / 2,
+        rank: poiRank(a.poi.type),
+        selected: false,
+      })),
+    )
+    const names = new Map(props.pois.map((p) => [p.id, p.name]))
+    return at
+      .filter((a) => kept.has(a.poi.id))
+      .map((a) => ({ ...a, more: (hidden.get(a.poi.id) ?? []).map((id) => names.get(id) ?? '') }))
+  })()
   return (
     <div className="iso-backdrop" onPointerDown={props.onClose}>
       <div
@@ -470,23 +546,21 @@ export function IsolatedView(props: IsolatedViewProps) {
             >
               <canvas ref={canvasRef} style={{ width: '100%', height: '100%' }} />
 
-              {showPois &&
-                frame &&
-                props.pois.map((poi) => (
-                  <button
-                    key={poi.id}
-                    className="iso-poi"
-                    style={{
-                      left: (rollX(poi.x) - frame.x0) * frame.scale,
-                      top: (poi.y - frame.y0) * frame.scale,
-                    }}
-                    title={POI_TYPES[poi.type].label}
-                    onClick={() => props.onSelectPoi(poi.id)}
-                  >
-                    <span className="iso-poi-dot" style={{ background: POI_TYPES[poi.type].color }} />
-                    <span className="iso-poi-name">{poi.name}</span>
-                  </button>
-                ))}
+              {isoPois?.map(({ poi, x, y, more }) => (
+                <button
+                  key={poi.id}
+                  className="iso-poi"
+                  style={{ left: x, top: y }}
+                  title={POI_TYPES[poi.type].label + (more.length ? ' · também aqui: ' + more.join(', ') : '')}
+                  onClick={() => props.onSelectPoi(poi.id)}
+                >
+                  <PoiMark type={poi.type} />
+                  <span className={'iso-poi-name' + (poi.type === 'capital' ? ' iso-poi-name--capital' : '')}>
+                    {poi.name}
+                    {more.length > 0 && <span className="iso-poi-more">+{more.length}</span>}
+                  </span>
+                </button>
+              ))}
             </div>
           )}
         </div>

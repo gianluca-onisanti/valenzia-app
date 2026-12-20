@@ -21,11 +21,22 @@ import type {
   PaintLayer,
   Poi,
   PoiType,
+  Region,
+  Road,
   Selection,
   Territory,
   TerritoryKind,
   World,
 } from "../types";
+import {
+  CountryRegions,
+  RegionDetail,
+  RegionList,
+  RoadDetail,
+  RoadList,
+  frameRoad,
+  type RegionSidebarProps,
+} from "./RegionPanels";
 import type { SlotStats } from "./MapView";
 import type { FrameTarget } from "../lib/framing";
 import { ColorInput, RangeInput } from "./DeferredInput";
@@ -33,9 +44,13 @@ import type { PhaseTotals, SliverReport, SpeckReport } from "../lib/layers";
 import { BIOMES, BIOME_TYPES } from "../lib/biomes";
 import { BIOME_GROUPS } from "@valenzia/shared";
 import { BiomeMix } from "./BiomeMix";
+import { formatDistance, type Places } from "../lib/places";
 import {
   MentionEditor,
   MentionText,
+  citing,
+  mentionToken,
+  type MentionOption,
   biomeOption,
   poiOption,
   territoryOption,
@@ -65,14 +80,24 @@ const HYDRO_GROUPS: { group: HydroGroup; label: string }[] = [
   { group: "correntes", label: "Continentais correntes" },
 ];
 
-type Tab = "paises" | "mares" | "zonas" | "biomas" | "pontos" | "terreno";
+type Tab =
+  | "paises"
+  | "mares"
+  | "zonas"
+  | "biomas"
+  | "regioes"
+  | "pontos"
+  | "estradas"
+  | "terreno";
 
 const TAB_LABEL: Record<Tab, string> = {
   paises: "Países",
   mares: "Águas",
   zonas: "Zonas",
   biomas: "Biomas",
+  regioes: "Regiões",
   pontos: "Pontos",
+  estradas: "Estradas",
   terreno: "Terreno",
 };
 
@@ -98,7 +123,7 @@ const KIND_HINT: Record<TerritoryKind, string> = {
   zone: "Zonas são regiões da atmosfera de um planeta gasoso: faixas, tempestades, reinos flutuantes. A tinta só pega no gás.",
 };
 
-interface SidebarProps {
+interface SidebarProps extends RegionSidebarProps {
   /**
    * Visualizando, o painel so mostra: listas, areas e fichas em texto. Os
    * campos, criar, excluir e armar a tinta aparecem editando.
@@ -124,12 +149,14 @@ interface SidebarProps {
   /** Centraliza o pais (ou bioma) e ajusta o zoom ao tamanho dele. */
   onFrame: (
     target: FrameTarget,
-    which: { kind: "territory" | "biome"; slot: number },
+    which?: { kind: "territory" | "biome"; slot: number },
   ) => void;
   onCreateTerritory: (kind: TerritoryKind) => void;
   onCreateBiome: (type: BiomeType) => void;
   /** O clima do lugar numa frase (com altitude gerada), ou null. */
   placeClimate?: ((x: number, y: number) => string | null) | null;
+  /** Bioma sob um ponto, vizinhos de bioma, agua mais perto: para as mencoes. */
+  places: Places;
   onUpdateTerritory: (slot: number, patch: Partial<Territory>) => void;
   /** Hidrografia automatica (experimental): ligada ou nao. */
   hydroAuto: boolean;
@@ -180,6 +207,16 @@ export function Sidebar(props: SidebarProps) {
     if (selection.kind === "biome") {
       return world.biomes.find((b) => b.slot === selection.slot) ?? null;
     }
+    if (selection.kind === "region") {
+      return (
+        (world.regions ?? []).find(
+          (r) => r.level === selection.level && r.slot === selection.slot,
+        ) ?? null
+      );
+    }
+    if (selection.kind === "road") {
+      return (world.roads ?? []).find((r) => r.id === selection.id) ?? null;
+    }
     return world.pois.find((p) => p.id === selection.id) ?? null;
   })();
 
@@ -223,6 +260,17 @@ export function Sidebar(props: SidebarProps) {
         if (target.kind === "poi") {
           const poi = world.pois.find((p) => p.id === target.id);
           if (poi) props.onFocus(poi.x, poi.y);
+          return;
+        }
+        if (target.kind === "road") {
+          const road = (world.roads ?? []).find((r) => r.id === target.id);
+          if (road) frameRoad(props, road);
+          return;
+        }
+        if (target.kind === "region") {
+          const stats = props.regionStats[target.level].get(target.slot);
+          if (props.editing) props.onPaintWith(target.level, target.slot);
+          if (stats) props.onFrame(stats);
           return;
         }
         const stats = (
@@ -284,8 +332,15 @@ interface Nav {
 }
 
 function sameTarget(a: Target, b: Target): boolean {
-  if (a.kind === "poi") return b.kind === "poi" && a.id === b.id;
-  return b.kind !== "poi" && a.kind === b.kind && a.slot === b.slot;
+  if (a.kind === "poi" || a.kind === "road")
+    return b.kind === a.kind && a.id === b.id;
+  if (a.kind === "region")
+    return b.kind === "region" && a.level === b.level && a.slot === b.slot;
+  return (
+    (b.kind === "territory" || b.kind === "biome") &&
+    a.kind === b.kind &&
+    a.slot === b.slot
+  );
 }
 
 function nameOf(world: World, target: Target): string | null {
@@ -293,11 +348,23 @@ function nameOf(world: World, target: Target): string | null {
     return world.territories.find((t) => t.slot === target.slot)?.name ?? null;
   if (target.kind === "biome")
     return world.biomes.find((b) => b.slot === target.slot)?.name ?? null;
+  if (target.kind === "region")
+    return (
+      (world.regions ?? []).find(
+        (r) => r.level === target.level && r.slot === target.slot,
+      )?.name ?? null
+    );
+  if (target.kind === "road")
+    return (world.roads ?? []).find((r) => r.id === target.id)?.name ?? null;
   return world.pois.find((p) => p.id === target.id)?.name ?? null;
 }
 
+type Selected = Territory | BiomeArea | Poi | Region | Road;
+
 /** A aba onde a entidade aparece na lista. */
-function tabOf(entity: Territory | BiomeArea | Poi): Tab {
+function tabOf(entity: Selected): Tab {
+  if ("level" in entity) return "regioes";
+  if ("points" in entity) return "estradas";
   if ("kind" in entity)
     return entity.kind === "sea"
       ? "mares"
@@ -319,7 +386,8 @@ function tabsFor(world: World): Tab[] {
   if (has("liquid") || kinds.has("sea")) tabs.push("mares");
   if (has("gas") || kinds.has("zone")) tabs.push("zonas");
   if (has("solid") || world.biomes.length) tabs.push("biomas");
-  tabs.push("pontos", "terreno");
+  if (has("solid") || world.regions?.length) tabs.push("regioes");
+  tabs.push("pontos", "estradas", "terreno");
   return tabs;
 }
 
@@ -362,7 +430,7 @@ const NO_FILTER: ListFilter = {
   phase: "todos",
 };
 
-type ListProps = SidebarProps & {
+export type ListProps = SidebarProps & {
   filter: ListFilter;
   onFilter: (patch: Partial<ListFilter>) => void;
 };
@@ -531,6 +599,10 @@ function ListPanel(
         {tab === "terreno" && <TerrainTab {...props} />}
 
         {tab === "pontos" && <PoiList {...props} />}
+
+        {tab === "regioes" && <RegionList {...props} />}
+
+        {tab === "estradas" && <RoadList {...props} />}
       </div>
     </aside>
   );
@@ -1650,7 +1722,7 @@ function BiomeList(props: ListProps) {
 
 /* ---------------------------------------------------------------- a ficha */
 
-type DetailProps = SidebarProps & {
+export type DetailProps = SidebarProps & {
   nav: Nav;
   onBack: () => void;
   /** A aba aberta na ficha: fica ao ir e voltar entre fichas. */
@@ -1662,7 +1734,7 @@ type DetailProps = SidebarProps & {
 
 function DetailPanel(
   props: SidebarProps & {
-    selected: Territory | BiomeArea | Poi;
+    selected: Selected;
     nav: Nav;
     detailTab: string | null;
     onDetailTab: (tab: string) => void;
@@ -1673,6 +1745,10 @@ function DetailPanel(
   const { selected } = props;
   const back = props.nav.back;
 
+  if ("level" in selected)
+    return <RegionDetail {...props} region={selected} onBack={back} />;
+  if ("points" in selected)
+    return <RoadDetail {...props} road={selected} onBack={back} />;
   if ("kind" in selected)
     return <TerritoryDetail {...props} t={selected} onBack={back} />;
   if ("type" in selected && selected.type in BIOMES) {
@@ -1681,7 +1757,7 @@ function DetailPanel(
   return <PoiDetail {...props} poi={selected as Poi} onBack={back} />;
 }
 
-function DetailHead({
+export function DetailHead({
   onBack,
   backLabel,
   meta,
@@ -1721,7 +1797,7 @@ function DetailHead({
 }
 
 /** O "+" da ficha: cria outro do mesmo tipo sem voltar para a lista. */
-function NewButton({
+export function NewButton({
   label,
   active,
   onClick,
@@ -1805,6 +1881,33 @@ function TerritoryDetail(props: DetailProps & { t: Territory }) {
       items: countries.map(territoryOption),
     },
   ];
+  if (props.editing) {
+    const own = new Set(bio?.rows.map((r) => r.b.slot));
+    if (t.kind === "sea") {
+      // Os biomas da costa: os que encostam nesta agua.
+      const waters = props.places.biomeWaters();
+      const coast = world.biomes.filter((b) => waters.get(b.slot)?.has(t.slot));
+      for (const b of coast) own.add(b.slot);
+      related.push({ label: "Biomas na costa", items: coast.map(biomeOption) });
+    }
+    const anchor = stats?.anchor;
+    if (anchor) {
+      // Primeiro os do outro lado da fronteira (encostam nos biomas daqui);
+      // depois o resto, pela distancia ao centro.
+      const neighbors = props.places.biomeNeighbors();
+      const across = new Set<number>();
+      for (const slot of own)
+        for (const n of neighbors.get(slot) ?? []) if (!own.has(n)) across.add(n);
+      const near = nearBiomes(props, anchor[0], anchor[1], own, Infinity);
+      const slotOf = new Map(world.biomes.map((b) => [b.id, b.slot]));
+      const first = near.filter((o) => across.has(slotOf.get(o.id) ?? 0));
+      const rest = near.filter((o) => !across.has(slotOf.get(o.id) ?? 0));
+      related.push({
+        label: t.kind === "country" ? "Biomas próximos (fora do país)" : "Biomas próximos",
+        items: [...first.map((o) => ({ ...o, hint: o.hint?.replace(/ · .*$/, " · na divisa") })), ...rest.slice(0, NEAR_LIMIT)],
+      });
+    }
+  }
   // A historia aberta por inteiro toma o lugar das abas, que ficam inativas.
   // Guarda o slot: trocar de pais fecha.
   const [storySlot, setStorySlot] = useState<number | null>(null);
@@ -1896,6 +1999,7 @@ function TerritoryDetail(props: DetailProps & { t: Territory }) {
                 {t.governo}
               </p>
             )}
+            <CountryRegions {...props} slot={t.slot} />
           </>
         )}
       </DetailHead>
@@ -1943,6 +2047,7 @@ function TerritoryDetail(props: DetailProps & { t: Territory }) {
             onOpen={(open) => setStorySlot(open ? t.slot : null)}
           />
         )}
+        {!props.editing && !storyOpen && <MentionedIn {...props} id={t.id} />}
         {bio && bio.rows.length > 0 && (
           <BiomeMix mix={bio.mix} whole={bio.land} areas={bio.rows.length} />
         )}
@@ -2070,13 +2175,16 @@ function BiomeDetail(props: DetailProps & { b: BiomeArea }) {
       </DetailHead>
 
       <div className="panel-body">
-        <Field
-          editing={props.editing}
-          label="Descrição"
+        <Description
+          key={b.id}
+          {...props}
           value={b.descricao}
-          multiline
           onChange={(v) => props.onUpdateBiome(b.slot, { descricao: v })}
+          related={() => biomeRelated(props, b)}
+          selfId={b.id}
+          tip="países, pontos, biomas vizinhos e águas"
         />
+        {!props.editing && <MentionedIn {...props} id={b.id} />}
         <BiomeCountries {...props} b={b} />
         {props.editing && (
           <button
@@ -2186,13 +2294,16 @@ function PoiDetail(props: DetailProps & { poi: Poi }) {
           </div>
         )}
 
-        <Field
-          editing={props.editing}
-          label="Descrição"
+        <Description
+          key={poi.id}
+          {...props}
           value={poi.descricao}
-          multiline
           onChange={(v) => props.onUpdatePoi(poi.id, { descricao: v })}
+          related={() => poiRelated(props, poi)}
+          selfId={poi.id}
+          tip="onde fica, pontos, águas e biomas perto"
         />
+        {!props.editing && <MentionedIn {...props} id={poi.id} />}
         {props.editing && (
           <button className="danger" onClick={() => props.onDeletePoi(poi.id)}>
             Excluir ponto
@@ -2203,10 +2314,167 @@ function PoiDetail(props: DetailProps & { poi: Poi }) {
   );
 }
 
+/* -------------------------------------------- mencoes: descricao e citacoes */
+
+/**
+ * A descricao de um bioma ou ponto: editando, o editor com "@"; lendo, duas
+ * linhas e "ver mais", com as mencoes como links.
+ */
+export function Description(
+  props: DetailProps & {
+    value?: string;
+    onChange: (value: string) => void;
+    related: () => MentionGroup[];
+    selfId: string;
+    tip: string;
+  },
+) {
+  const [open, setOpen] = useState(false);
+  if (!props.editing)
+    return (
+      <Story
+        label="Descrição"
+        text={props.value}
+        env={props}
+        onGo={props.nav.go}
+        open={open}
+        onOpen={setOpen}
+      />
+    );
+  return (
+    <div className="field">
+      <label>Descrição</label>
+      <MentionEditor
+        label="Descrição"
+        value={props.value ?? ""}
+        onChange={props.onChange}
+        env={props}
+        related={props.related()}
+        selfId={props.selfId}
+        placeholder="Escreva... @ menciona algo daqui, @@ qualquer lugar do mapa"
+      />
+      <p className="muted small mention-tip">
+        <kbd>@</kbd> {props.tip} · <kbd>@@</kbd> o mapa todo
+      </p>
+    </div>
+  );
+}
+
+/** Quem cita este lugar no proprio texto, como links (com previa). */
+export function MentionedIn(props: DetailProps & { id: string }) {
+  const sources = citing(props.world, props.id);
+  if (sources.length === 0) return null;
+  const text = sources.map((x) => mentionToken(x.kind, x.id, x.name)).join(", ");
+  return (
+    <div className="field mentioned-in">
+      <label>Mencionado em</label>
+      <p className="small">
+        <MentionText text={text} env={props} onGo={props.nav.go} />
+      </p>
+    </div>
+  );
+}
+
+/** Quantos itens os grupos "proximos" levam (o menu mostra 8 e filtra o resto). */
+const NEAR_LIMIT = 40;
+
+/** Biomas mais perto de (x, y), pelo ponto central de cada um, com a distancia. */
+function nearBiomes(
+  props: DetailProps,
+  x: number,
+  y: number,
+  exclude: Set<number>,
+  limit = NEAR_LIMIT,
+): MentionOption[] {
+  const out: { b: BiomeArea; km: number }[] = [];
+  for (const b of props.world.biomes) {
+    if (exclude.has(b.slot)) continue;
+    const a = props.biomeStats.get(b.slot)?.anchor;
+    if (a) out.push({ b, km: props.places.distanceKm(x, y, a[0], a[1]) });
+  }
+  out.sort((p, q) => p.km - q.km);
+  return out
+    .slice(0, limit)
+    .map(({ b, km }) => ({ ...biomeOption(b), hint: BIOMES[b.type].label + " · " + formatDistance(km) }));
+}
+
+/** O "@" na ficha do bioma: onde ele fica, o que tem dentro e em volta. */
+function biomeRelated(props: DetailProps, b: BiomeArea): MentionGroup[] {
+  const { world, places } = props;
+  const bySlot = (slot: number) => world.territories.find((t) => t.slot === slot);
+  const countries = [...(props.biomeOverlap().get(b.slot) ?? [])]
+    .sort((p, q) => q[1] - p[1])
+    .map(([slot]) => bySlot(slot))
+    .filter((t): t is Territory => t?.kind === "country");
+  const neighbors = places.biomeNeighbors().get(b.slot) ?? new Set<number>();
+  const waters = [...(places.biomeWaters().get(b.slot) ?? [])]
+    .map(bySlot)
+    .filter((t): t is Territory => !!t)
+    .sort((p, q) => p.name.localeCompare(q.name, "pt-BR"));
+  const anchor = props.biomeStats.get(b.slot)?.anchor;
+  return [
+    { label: countries.length > 1 ? "Países" : "País", items: countries.map(territoryOption) },
+    {
+      label: "Pontos no bioma",
+      items: world.pois.filter((p) => places.biomeAt(p.x, p.y) === b.slot).map(poiOption),
+    },
+    { label: "Biomas vizinhos", items: world.biomes.filter((o) => neighbors.has(o.slot)).map(biomeOption) },
+    { label: "Águas que tocam", items: waters.map(territoryOption) },
+    ...(anchor
+      ? [{ label: "Biomas próximos", items: nearBiomes(props, anchor[0], anchor[1], new Set([b.slot, ...neighbors])) }]
+      : []),
+  ];
+}
+
+/** O "@" na ficha do ponto: onde ele esta e o que ha por perto, com a distancia. */
+function poiRelated(props: DetailProps, poi: Poi): MentionGroup[] {
+  const { world, places } = props;
+  const bySlot = (slot: number) => world.territories.find((t) => t.slot === slot);
+  const owner = bySlot(props.poiOwners.get(poi.id) ?? 0);
+  const under = places.biomeAt(poi.x, poi.y);
+  const biome = world.biomes.find((b) => b.slot === under);
+  const km = (x: number, y: number) => formatDistance(places.distanceKm(poi.x, poi.y, x, y));
+
+  const near = world.pois
+    .filter((p) => p.id !== poi.id)
+    .map((p) => ({ p, d: places.distanceKm(poi.x, poi.y, p.x, p.y) }))
+    .sort((a, c) => a.d - c.d)
+    .slice(0, NEAR_LIMIT)
+    .map(({ p }) => ({ ...poiOption(p), hint: POI_TYPES[p.type].label + " · " + km(p.x, p.y) }));
+
+  // A agua mais perto primeiro (com a distancia); depois as que banham o pais.
+  const waters: MentionOption[] = [];
+  const seen = new Set<number>();
+  const nearest = places.nearestWater(poi.x, poi.y);
+  const first = nearest && bySlot(nearest.slot);
+  if (nearest && first) {
+    const o = territoryOption(first);
+    waters.push({ ...o, hint: (o.hint ?? "Água") + " · " + formatDistance(nearest.km) });
+    seen.add(first.slot);
+  }
+  for (const slot of owner ? (props.territoryNeighbors.get(owner.slot) ?? []) : []) {
+    const t = bySlot(slot);
+    if (t?.kind === "sea" && !seen.has(slot)) {
+      waters.push(territoryOption(t));
+      seen.add(slot);
+    }
+  }
+
+  return [
+    {
+      label: "Onde fica",
+      items: [...(owner ? [territoryOption(owner)] : []), ...(biome ? [biomeOption(biome)] : [])],
+    },
+    { label: "Pontos próximos", items: near },
+    { label: "Águas próximas", items: waters },
+    { label: "Biomas próximos", items: nearBiomes(props, poi.x, poi.y, new Set([under])) },
+  ];
+}
+
 /* --------------------------------------------- o que o pais tem dentro */
 
 /** Linha de ficha que leva a outra ficha (o bioma do pais, o pais do bioma). */
-function LinkRow(props: {
+export function LinkRow(props: {
   color: string;
   name: string;
   side: string;
@@ -2714,7 +2982,7 @@ function TerritoryPois(props: TabFilterProps & { inside: Poi[] }) {
 }
 
 /** O nome no alto da ficha: campo editando, titulo visualizando. */
-function Title({
+export function Title({
   editing,
   value,
   onChange,

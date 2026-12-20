@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { BodyDocument, LayerKind } from '@valenzia/shared'
+import { REGION_LEVELS, type BodyDocument, type LayerKind, type RegionLevel } from '@valenzia/shared'
 import { api, ApiError } from '../lib/api'
 import { createMapBase, syncPhases, type MapBase } from '../lib/layers'
 import { decodeLayer } from '../lib/store'
@@ -13,6 +13,13 @@ export interface LoadedBody {
   relief: Uint16Array
   /** A altitude gerada (ver ELEVATION_OFFSET); null se nunca foi gerada. */
   elevation: Uint16Array | null
+  /**
+   * As camadas das regioes, uma por nivel (vazias se o nivel nunca foi
+   * pintado). `stored` diz quais existem no servidor: essas sempre voltam
+   * no Salvar, mesmo esvaziadas.
+   */
+  regions: Record<RegionLevel, Uint16Array>
+  storedRegions: Set<RegionLevel>
 }
 
 export type BodyState =
@@ -46,12 +53,13 @@ export function useBody(bodyId: string, reloadKey = 0): BodyState {
       const doc = await api.getBody(bodyId)
       if (cancelled) return
       setState({ status: 'loading', step: 'Lendo as camadas...' })
-      const [terrain, territory, biome, relief, elevation] = await Promise.all([
+      const [terrain, territory, biome, relief, elevation, ...regionLayers] = await Promise.all([
         layer('terrain', doc.width, doc.height),
         layer('territory', doc.width, doc.height),
         layer('biome', doc.width, doc.height),
         layer('relief', doc.width, doc.height),
         layer('elevation', doc.width, doc.height),
+        ...REGION_LEVELS.map((level) => layer(level, doc.width, doc.height)),
       ])
       if (cancelled) return
       const base = createMapBase(doc.width, doc.height)
@@ -66,6 +74,10 @@ export function useBody(bodyId: string, reloadKey = 0): BodyState {
           biome: biome ?? new Uint16Array(doc.width * doc.height),
           relief: relief ?? new Uint16Array(doc.width * doc.height),
           elevation,
+          regions: Object.fromEntries(
+            REGION_LEVELS.map((level, i) => [level, regionLayers[i] ?? new Uint16Array(doc.width * doc.height)]),
+          ) as Record<RegionLevel, Uint16Array>,
+          storedRegions: new Set(REGION_LEVELS.filter((_, i) => regionLayers[i])),
         },
       })
     }

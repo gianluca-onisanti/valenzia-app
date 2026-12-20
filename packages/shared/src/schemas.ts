@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { BIOME_TYPES, HYDRO_TYPES, MAX_MAP_HEIGHT, MAX_MAP_WIDTH, POI_TYPE_IDS } from './domain'
+import {
+  BIOME_TYPES,
+  HYDRO_TYPES,
+  MAX_MAP_HEIGHT,
+  MAX_MAP_WIDTH,
+  POI_TYPE_IDS,
+  REGION_LEVELS,
+} from './domain'
 
 /**
  * Validacao do que entra pela API. O editor manda o mundo inteiro a cada
@@ -87,6 +94,26 @@ export const poiSchema = z.object({
   descricao: text(20000).optional(),
 })
 
+export const regionSchema = z.object({
+  id: z.uuid(),
+  slot,
+  level: z.enum(REGION_LEVELS as [string, ...string[]]),
+  name: text(120).min(1),
+  color: hexColor,
+  descricao: text(20000).optional(),
+  labelPos: z.tuple([z.number(), z.number()]).optional(),
+})
+
+export const roadSchema = z.object({
+  id: z.uuid(),
+  name: text(120).min(1),
+  points: z
+    .array(z.tuple([z.number().finite(), z.number().finite()]))
+    .min(2, 'Uma estrada tem ao menos dois pontos')
+    .max(5000),
+  descricao: text(20000).optional(),
+})
+
 function uniqueBy<T>(key: (item: T) => unknown, label: string) {
   return (items: T[], ctx: z.RefinementCtx) => {
     const seen = new Set<unknown>()
@@ -119,6 +146,13 @@ export const saveDocumentSchema = z.object({
     .max(4000)
     .superRefine(uniqueBy((b) => b.slot, 'Slot de bioma')),
   pois: z.array(poiSchema).max(20000),
+  /** Ausentes num editor antigo: as regioes e estradas gravadas ficam. */
+  regions: z
+    .array(regionSchema)
+    .max(4000)
+    .superRefine(uniqueBy((r) => r.level + ':' + r.slot, 'Slot de região'))
+    .optional(),
+  roads: z.array(roadSchema).max(20000).optional(),
   relief: reliefSettingsSchema.nullish(),
 })
 

@@ -41,4 +41,18 @@ describe('mencoes', () => {
     expect(resolveMention(world, 'p', PONTO)?.target).toEqual({ kind: 'poi', id: PONTO })
     expect(resolveMention(world, 't', SUMIDO)).toBeNull()
   })
+
+  it('resolve regioes e estradas', () => {
+    const REG = '44444444-4444-4444-8444-444444444444'
+    const EST = '55555555-5555-4555-8555-555555555555'
+    const w = {
+      ...world,
+      regions: [{ id: REG, slot: 1, level: 'regiao', name: 'Balcãs', color: '#aabbcc' }],
+      roads: [{ id: EST, name: 'Via Régia', points: [[0, 0], [5, 5]] }],
+    } as unknown as World
+    expect(splitMentions(mentionToken('r', REG, 'x'))).toEqual([{ kind: 'r', id: REG, label: 'x' }])
+    expect(resolveMention(w, 'r', REG)?.target).toEqual({ kind: 'region', level: 'regiao', slot: 1 })
+    expect(resolveMention(w, 'e', EST)?.target).toEqual({ kind: 'road', id: EST })
+    expect(plainMentions(mentionToken('e', EST, 'velho'), w)).toBe('Via Régia')
+  })
 })

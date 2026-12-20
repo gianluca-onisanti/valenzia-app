@@ -8,13 +8,15 @@ import {
   useRef,
   useState,
 } from 'react'
-import { PHASE_BIT, TERRITORY_PHASE } from '@valenzia/shared'
+import { PHASE_BIT, REGION_LEVELS, TERRITORY_PHASE, type RegionLevel } from '@valenzia/shared'
 import type {
   Material,
   PaintLayer,
   Poi,
   PoiType,
   Rect,
+  Region,
+  Road,
   CutMode,
   Selection,
   Tool,
@@ -27,6 +29,7 @@ import {
   closeSeams,
   hexToRgb,
   fillPolygon,
+  fillSlot,
   padRect,
   paintComposite,
   paintTerrain,
@@ -48,14 +51,27 @@ import {
   drawLifted,
   drawScene,
   entityColor,
+  strokePath,
   toShape,
   type Scene,
+  type SceneEntry,
   type Shape,
 } from '../lib/vectorPaint'
-import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
-import { labelFont, layoutLabels, type PoiSide } from '../lib/labels'
+import { regionHintAlpha } from '../lib/regions'
+import {
+  insertVertex,
+  nearestOnRoad,
+  roadAlpha,
+  snapToPoi,
+  vertexAt,
+  type RoadPoint,
+} from '../lib/roads'
+import type { RegionInfo } from '../pages/MapEditor'
+import { POI_TIER_ZOOM, POI_TYPES, PoiMark, poiRank, poiTiersAt } from '../lib/poiTypes'
+import { declutterPois, labelFont, layoutLabels, type PoiSide } from '../lib/labels'
+import { useMentionHover, type MentionEnv } from './Mentions'
 import { DETAIL_SCALE, hiddenWater } from '../lib/hydro'
-import { cutLayer, gestureOf } from '../lib/tools'
+import { cutLayer, gestureOf, isRegionLayer } from '../lib/tools'
 import type { Ink } from '../lib/spherePaint'
 import { frameBetween, frameDuration, frameFor, wrappedExtent, type Frame, type FrameTarget } from '../lib/framing'
 import { nearestCopy, visibleCopies, wrapOffsets, wrapX } from '../lib/wrap'
@@ -177,6 +193,20 @@ interface MapViewProps {
   hoverInfo?: (x: number, y: number) => string | null
   /** Altitude e clima do pixel, ao lado do dono e do bioma (fora do modo Relevo). */
   hoverClimate?: (x: number, y: number) => string | null
+  /** O que a previa de um ponto precisa saber (a mesma das mencoes). */
+  mentionEnv: MentionEnv
+  /** As camadas das regioes, uma por nivel. */
+  regionLayers: Record<RegionLevel, Uint16Array>
+  /** Contornos e medidas das regioes, por nivel. */
+  regionInfo: RegionInfo
+  regions: Region[]
+  roads: Road[]
+  /** Terminou de tracar uma estrada nova (ferramenta Estrada). */
+  onCreateRoad: (points: RoadPoint[]) => void
+  /** Mexeu no tracado de uma estrada (vertice arrastado ou criado). */
+  onRoadPoints: (id: string, points: RoadPoint[]) => void
+  /** Cortar clicou numa estrada selecionada: divide ali. */
+  onCutRoad: (id: string, x: number, y: number) => void
 }
 
 /**
@@ -193,8 +223,31 @@ export interface MapOverlay {
 
 /** A fonte do nome de um ponto, igual a de .poi-name no CSS. */
 const POI_NAME_FONT = '600 11.5px Inter, Segoe UI, sans-serif'
-/** Abaixo deste zoom os pontos ficam so com o alfinete. */
-const POI_NAME_ZOOM = 0.45
+/** A do nome de capital, igual a de .poi-name--capital. */
+const POI_CAPITAL_FONT = '700 12.5px Inter, Segoe UI, sans-serif'
+/** Metade do pino do ponto selecionado (.poi-pin), em pixels de tela. */
+const PIN_HALF = 11
+/** A estrada: vermelho de mapa antigo, o traco mais fino que ainda se le. */
+const ROAD_COLOR = '#a3241a'
+const ROAD_WIDTH = 1.1
+const ROAD_DASH = [5, 4]
+/** O halo claro por baixo do tracejado, para ler sobre pais escuro. */
+const ROAD_HALO = 'rgba(255,248,232,0.75)'
+/** Distancias de clique na estrada e nos vertices, em pixels de tela. */
+const ROAD_HIT = 6
+const VERTEX_HIT = 7
+/** A ponta da estrada gruda num ponto do mapa a ate tantos pixels de tela. */
+const ROAD_SNAP = 10
+/** Dois cliques ate tanto tempo um do outro: duplo clique (termina a estrada). */
+const DOUBLE_MS = 320
+/** Os nomes discretos das regioes: marrom de atlas, bem apagado. */
+const REGION_HINT_INK = [92, 62, 34]
+const REGION_HINT_FONT = (px: number) => 'italic 500 ' + px.toFixed(1) + 'px Georgia, "Times New Roman", serif'
+/**
+ * Teto da letra dos nomes discretos (fora da visao Regioes), em pixels de
+ * tela: menores que o nome de um pais medio, so uma sugestao no fundo.
+ */
+const REGION_HINT_MAX: Record<RegionLevel, number> = { continente: 11, regiao: 10, subregiao: 9.5 }
 
 let measureCtx: CanvasRenderingContext2D | null = null
 function measurer(): CanvasRenderingContext2D | null {
@@ -246,7 +299,46 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     overlay = null,
     hoverInfo,
     hoverClimate,
+    regionLayers,
+    regionInfo,
+    regions,
+    roads,
+    onCreateRoad,
+    onRoadPoints,
+    onCutRoad,
   } = props
+
+  /** Visao Regioes: a cor (e o nome) e do nivel escolhido, nao do pais. */
+  const regionMode = view.mode === 'regioes'
+  const regionLevel: RegionLevel = view.regionLevel ?? 'continente'
+  /** O que o raster pinta como "territorio": na visao Regioes, a camada do nivel. */
+  const shownTerritory = regionMode ? regionLayers[regionLevel] : territory
+  const regionPalette = useMemo(() => {
+    const list = regions.filter((r) => r.level === regionLevel)
+    const max = list.reduce((m, r) => Math.max(m, r.slot), 0)
+    const colors = new Uint8Array((max + 1) * 3 + 3)
+    for (const r of list) {
+      const [cr, cg, cb] = hexToRgb(r.color)
+      colors[r.slot * 3] = cr
+      colors[r.slot * 3 + 1] = cg
+      colors[r.slot * 3 + 2] = cb
+    }
+    return colors
+  }, [regions, regionLevel])
+  const shownPalette: Palette = regionMode ? { ...palette, territory: regionPalette, borderless: undefined } : palette
+  /** Os contornos das regioes do nivel em uso, com a ficha de cada uma. */
+  const regionEntries = useMemo(() => {
+    const out: SceneEntry<Region>[] = []
+    for (const level of REGION_LEVELS) {
+      const shapes = regionInfo[level].shapes
+      for (const r of regions) {
+        if (r.level !== level) continue
+        const shape = shapes.get(r.slot)
+        if (shape) out.push({ entity: r, shape })
+      }
+    }
+    return out
+  }, [regionInfo, regions])
 
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -266,6 +358,12 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   /** O mar cujo nome esta sob o mouse: o nome acende (ver seaLabelAt). */
   const [hoverSea, setHoverSea] = useState(0)
   const [draggingPoi, setDraggingPoi] = useState<string | null>(null)
+  /** A estrada sendo tracada com a ferramenta Estrada (pontos em pixels do mapa). */
+  const [roadDraft, setRoadDraft] = useState<RoadPoint[]>([])
+  /** O vertice de estrada sendo arrastado: os pontos ja com ele no lugar novo. */
+  const roadDrag = useRef<{ id: string; index: number; points: RoadPoint[]; moved: boolean } | null>(null)
+  /** O ultimo clique da ferramenta Estrada, para reconhecer o duplo clique. */
+  const lastRoadClick = useRef({ t: 0, x: 0, y: 0 })
   /** Traco do laco em andamento, em coordenadas da imagem. */
   const lassoRef = useRef<{ x: number; y: number }[] | null>(null)
   /** Pincelada em andamento: o diario, o ultimo ponto e a area mexida. */
@@ -386,7 +484,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         ? biome
         : targetLayer === 'relief' && relief
           ? relief
-          : base.terrain
+          : isRegionLayer(targetLayer)
+            ? regionLayers[targetLayer]
+            : base.terrain
   // No terreno nao existe "apagar": todo pixel e de algum material.
   const pintandoTerreno = targetLayer === 'terrain'
   const paintValue = cutting || (erasing && !pintandoTerreno) ? 0 : activeSlot
@@ -410,7 +510,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       const area = rect
         ? padRect(rect, 2, base)
         : rectOf(0, 0, base.width - 1, base.height - 1)
-      paintComposite(composite.ctx, base, territory, biome, palette, view, area)
+      paintComposite(composite.ctx, base, shownTerritory, biome, shownPalette, view, area)
       if (terrainToo && groundRef.current) {
         paintTerrain(groundRef.current.ctx, base, palette, area)
       }
@@ -420,7 +520,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       bumpFrame((n) => n + 1)
       for (const listener of repaintListeners.current) listener(rect && area)
     },
-    [base, territory, biome, palette, view],
+    [base, shownTerritory, biome, shownPalette, view],
   )
 
   /**
@@ -447,9 +547,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     paintComposite(
       ctx,
       base,
-      territory,
+      shownTerritory,
       biome,
-      palette,
+      shownPalette,
       view,
       rectOf(0, 0, base.width - 1, base.height - 1),
     )
@@ -485,7 +585,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
   /* --------------------------------------------------- mascara da selecao */
   const selectionMask = useMemo(() => {
-    if (!selection || selection.kind === 'poi') return null
+    if (selection?.kind !== 'territory' && selection?.kind !== 'biome') return null
     const layer = selection.kind === 'territory' ? territory : biome
     const stats =
       selection.kind === 'territory' ? territoryStats.get(selection.slot) : undefined
@@ -706,7 +806,18 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       scene && ground && solidReady && !staleRef.current && !busyRef.current
         ? { ...scene, terrain: ground.canvas }
         : null
-    const drawOptions = { base, materials, view, scale: s, selection, hidden: hiddenSlots, cover: coverSlots }
+    const levelEntries = regionMode ? regionEntries.filter((e) => e.entity.level === regionLevel) : null
+    const drawOptions = {
+      base,
+      materials,
+      view,
+      scale: s,
+      selection,
+      hidden: hiddenSlots,
+      cover: coverSlots,
+      overlay,
+      regions: levelEntries,
+    }
     for (const k of copies) {
       inCopy(k, true, () => {
         if (vectorScene) drawScene(ctx, vectorScene, drawOptions)
@@ -747,7 +858,132 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       }
     }
 
+    // As regioes, discretas (fora da visao delas): um contorno pontilhado bem
+    // fino do nivel que o zoom mostra, e o nome em letras de atlas.
+    const zoomNow = viewport.scale / fitScale
+    const hints = !regionMode && showLabels && view.regionHints !== false && vectorScene
+      ? REGION_LEVELS.map((level) => ({ level, alpha: regionHintAlpha(level, zoomNow) })).filter((h) => h.alpha > 0.02)
+      : []
+    for (const { level, alpha } of hints) {
+      const entries = regionEntries.filter((e) => e.entity.level === level)
+      if (!entries.length) continue
+      for (const k of copies) {
+        inCopy(k, true, () => {
+          ctx.lineWidth = 1 / s
+          ctx.setLineDash([1.5 / s, 3.5 / s])
+          ctx.lineCap = 'round'
+          ctx.strokeStyle = 'rgba(' + REGION_HINT_INK.join(',') + ',' + (0.26 * alpha).toFixed(3) + ')'
+          for (const e of entries) ctx.stroke(strokePath(e.shape, base.width))
+          ctx.setLineDash([])
+        })
+      }
+    }
+
+    // As estradas: tracejado vermelho fino, so de perto (ou desenhando uma).
+    const selectedRoad = selection?.kind === 'road' ? selection.id : null
+    const roadsAlpha = Math.max(roadAlpha(zoomNow), tool === 'road' ? 1 : 0)
+    if (roads.length && (roadsAlpha > 0 || selectedRoad)) {
+      for (const k of copies) {
+        inCopy(k, false, () => {
+          ctx.lineJoin = 'round'
+          ctx.lineCap = 'round'
+          for (const road of roads) {
+            const pts = roadDrag.current?.id === road.id ? roadDrag.current.points : road.points
+            if (pts.length < 2) continue
+            const selected = road.id === selectedRoad
+            const a = selected ? 1 : roadsAlpha
+            if (a <= 0) continue
+            const path = new Path2D()
+            path.moveTo(pts[0]![0], pts[0]![1])
+            for (let i = 1; i < pts.length; i++) path.lineTo(pts[i]![0], pts[i]![1])
+            const width = (selected ? ROAD_WIDTH * 1.9 : ROAD_WIDTH) / s
+            ctx.globalAlpha = a
+            ctx.setLineDash([])
+            ctx.strokeStyle = ROAD_HALO
+            ctx.lineWidth = width + 1.3 / s
+            ctx.stroke(path)
+            ctx.setLineDash(ROAD_DASH.map((d) => d / s))
+            ctx.strokeStyle = ROAD_COLOR
+            ctx.lineWidth = width
+            ctx.stroke(path)
+            ctx.setLineDash([])
+            if (selected && canMovePoi) {
+              for (const [px, py] of pts) {
+                ctx.beginPath()
+                ctx.arc(px, py, 3.4 / s, 0, Math.PI * 2)
+                ctx.fillStyle = '#fffaf0'
+                ctx.fill()
+                ctx.lineWidth = 1.4 / s
+                ctx.strokeStyle = ROAD_COLOR
+                ctx.stroke()
+              }
+            }
+          }
+          ctx.globalAlpha = 1
+        })
+      }
+    }
+
+    // A estrada sendo tracada, com o elastico ate o mouse.
+    const draft = roadDraft
+    if (tool === 'road' && draft.length) {
+      const toScreen = (p: RoadPoint) => [p[0] * scale + x, p[1] * scale + y] as const
+      ctx.beginPath()
+      const [sx0, sy0] = toScreen(draft[0]!)
+      ctx.moveTo(sx0, sy0)
+      for (let i = 1; i < draft.length; i++) {
+        const [sx, sy] = toScreen(draft[i]!)
+        ctx.lineTo(sx, sy)
+      }
+      if (cursor) {
+        const last = draft[draft.length - 1]!
+        ctx.lineTo(nearestCopy(cursor.x, last[0], base.width) * scale + x, cursor.y * scale + y)
+      }
+      ctx.lineJoin = 'round'
+      ctx.lineCap = 'round'
+      ctx.strokeStyle = ROAD_HALO
+      ctx.lineWidth = 3
+      ctx.stroke()
+      ctx.setLineDash(ROAD_DASH)
+      ctx.strokeStyle = ROAD_COLOR
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+      ctx.setLineDash([])
+      for (const p of draft) {
+        const [sx, sy] = toScreen(p)
+        ctx.beginPath()
+        ctx.arc(sx, sy, 3, 0, Math.PI * 2)
+        ctx.fillStyle = ROAD_COLOR
+        ctx.fill()
+      }
+    }
+
     if (showGuides) drawLatitudeGuides(ctx, size.w, base.height * s, 0, oy, size.w)
+
+    // Os nomes discretos das regioes, por baixo dos nomes dos paises.
+    for (const { level, alpha } of hints) {
+      const stats = regionInfo[level].stats
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      for (const r of regions) {
+        if (r.level !== level) continue
+        const st = stats.get(r.slot)
+        if (!st) continue
+        const [ax, ay] = r.labelPos ?? st.anchor
+        const width = Math.max(st.span, (st.bbox.x1 - st.bbox.x0) * 0.6) * scale
+        const px = Math.max(8.5, Math.min(REGION_HINT_MAX[level], width / Math.max(4, r.name.length) / 1.6))
+        ctx.font = REGION_HINT_FONT(px)
+        ctx.letterSpacing = (px * 0.14).toFixed(1) + 'px'
+        ctx.fillStyle = 'rgba(' + REGION_HINT_INK.join(',') + ',' + (0.32 * alpha).toFixed(3) + ')'
+        const text = r.name.toLocaleUpperCase('pt-BR')
+        for (const k of copies) {
+          const sx = (ax + k * base.width) * scale + x
+          if (sx < -400 || sx > size.w + 400) continue
+          ctx.fillText(text, sx + px * 0.07, ay * scale + y)
+        }
+      }
+      ctx.letterSpacing = '0px'
+    }
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
@@ -757,7 +993,13 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       ctx.letterSpacing = label.tracking.toFixed(2) + 'px'
       ctx.strokeStyle = 'rgba(255,255,255,0.9)'
       ctx.lineWidth = Math.max(2, label.size / 4)
-      ctx.fillStyle = label.sea ? (label.slot === hoverSea ? '#0b6a96' : '#2b4a5c') : '#1b252f'
+      ctx.fillStyle = regionMode
+        ? '#3a2614'
+        : label.sea
+          ? label.slot === hoverSea
+            ? '#0b6a96'
+            : '#2b4a5c'
+          : '#1b252f'
       const lineHeight = label.size * 1.15
       const top = label.y - (lineHeight * (label.lines.length - 1)) / 2
       // O espacamento entra tambem depois da ultima letra: meio passo de volta.
@@ -946,8 +1188,77 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     return () => el.removeEventListener('wheel', onWheel)
   }, [zoomAt])
 
+  /* --------------------------------------------------------------- estradas */
+  const roadDraftRef = useRef(roadDraft)
+  roadDraftRef.current = roadDraft
+  const onCreateRoadRef = useRef(onCreateRoad)
+  onCreateRoadRef.current = onCreateRoad
+  // Enter termina, Backspace desfaz o ultimo ponto, Esc cancela. Escuta antes
+  // do editor (captura), para o Esc nao desmarcar a ficha no meio do tracado.
+  useEffect(() => {
+    if (tool !== 'road') {
+      setRoadDraft([])
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable) return
+      const draft = roadDraftRef.current
+      if (!draft.length) return
+      if (event.key === 'Enter') {
+        setRoadDraft([])
+        if (draft.length >= 2) onCreateRoadRef.current(draft)
+      } else if (event.key === 'Backspace') setRoadDraft(draft.slice(0, -1))
+      else if (event.key === 'Escape') setRoadDraft([])
+      else return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [tool])
+
+  /** Um clique da ferramenta Estrada: mais um ponto; o duplo clique termina. */
+  const addRoadPoint = (x: number, y: number, clientX: number, clientY: number) => {
+    const now = performance.now()
+    const last = lastRoadClick.current
+    const draft = roadDraftRef.current
+    if (now - last.t < DOUBLE_MS && Math.hypot(clientX - last.x, clientY - last.y) < 6) {
+      lastRoadClick.current = { t: 0, x: 0, y: 0 }
+      setRoadDraft([])
+      if (draft.length >= 2) onCreateRoad(draft)
+      return
+    }
+    lastRoadClick.current = { t: now, x: clientX, y: clientY }
+    // Cada ponto fica na copia mais perto do anterior: a estrada atravessa a
+    // emenda sem dar a volta ao mundo.
+    let px = draft.length ? nearestCopy(x, draft[draft.length - 1]![0], base.width) : wrapX(x, base.width)
+    let py = y
+    const snap = snapToPoi(px, py, world.pois, ROAD_SNAP / viewport.scale, base.width)
+    if (snap) {
+      px = snap.x
+      py = snap.y
+    }
+    setRoadDraft([...draft, [Math.round(px * 100) / 100, Math.round(py * 100) / 100]])
+  }
+
+  /** A estrada sob o clique (so as que aparecem neste zoom, ou a selecionada). */
+  const roadAt = (x: number, y: number): string | null => {
+    const zoomNow = viewport.scale / fitScale
+    const anyShown = roadAlpha(zoomNow) > 0
+    let best: { id: string; dist: number } | null = null
+    for (const road of roads) {
+      if (!anyShown && !(selection?.kind === 'road' && selection.id === road.id)) continue
+      const hit = nearestOnRoad(road.points, x, y, base.width)
+      if (hit && hit.dist * viewport.scale <= ROAD_HIT && (!best || hit.dist < best.dist)) {
+        best = { id: road.id, dist: hit.dist }
+      }
+    }
+    return best?.id ?? null
+  }
+
   const gesture = useRef({
-    mode: 'idle' as 'idle' | 'pan' | 'lasso' | 'paint',
+    mode: 'idle' as 'idle' | 'pan' | 'lasso' | 'paint' | 'vertex',
     /** O gesto comecou num ponto: soltar sem arrastar nao troca a ficha dele. */
     fromPoi: false,
     moved: false,
@@ -1000,6 +1311,38 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     stopAnimation()
     ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
     const armed = event.button === 0 && !placingPoi
+
+    // A estrada selecionada, editando: cortar, arrastar vertice, Alt+clique cria um.
+    const selRoad = selection?.kind === 'road' ? roads.find((r) => r.id === selection.id) : undefined
+    if (armed && selRoad && canMovePoi) {
+      const here = toImage(event.clientX, event.clientY)
+      const hit = nearestOnRoad(selRoad.points, here.x, here.y, base.width)
+      const onLine = !!hit && hit.dist * viewport.scale <= ROAD_HIT + 2
+      if (tool === 'cut' && onLine) {
+        onCutRoad(selRoad.id, here.x, here.y)
+        g.mode = 'idle'
+        return
+      }
+      if (tool === 'select' || (tool === 'road' && roadDraftRef.current.length === 0)) {
+        if (event.altKey && onLine && hit) {
+          onRoadPoints(selRoad.id, insertVertex(selRoad.points, hit.seg, hit.x, hit.y))
+          g.mode = 'idle'
+          return
+        }
+        const v = vertexAt(selRoad.points, here.x, here.y, VERTEX_HIT / viewport.scale, base.width)
+        if (v >= 0) {
+          roadDrag.current = {
+            id: selRoad.id,
+            index: v,
+            points: selRoad.points.map((p) => [p[0], p[1]] as RoadPoint),
+            moved: false,
+          }
+          g.mode = 'vertex'
+          return
+        }
+      }
+    }
+
     const wantsLasso = armed && areaTool && temTinta
 
     if (wantsLasso) {
@@ -1073,7 +1416,7 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     setCursor(point)
     const hovering = tool === 'select' && !placingPoi && !draggingPoi && (g.mode === 'idle' || (g.mode === 'pan' && !g.moved))
     // O pais ja selecionado fica no chao: o hover e convite a clicar.
-    const pick = hovering ? pickAt(point.x, point.y) : null
+    const pick = hovering && !regionMode ? pickAt(point.x, point.y) : null
     // Mar nao levanta (seria o oceano todo subindo): o nome dele acende.
     const sea = pick?.kind === 'territory' && seaSlots.has(pick.slot) ? pick.slot : 0
     if (sea !== hoverSea) setHoverSea(sea)
@@ -1081,6 +1424,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
     if (draggingPoi) {
       onMovePoi(draggingPoi, wrapX(Math.round(point.x), base.width), Math.round(point.y))
+      return
+    }
+
+    if (g.mode === 'vertex' && roadDrag.current) {
+      const drag = roadDrag.current
+      const original = roads.find((r) => r.id === drag.id)?.points[drag.index]
+      const nx = original ? nearestCopy(point.x, original[0], base.width) : point.x
+      drag.points[drag.index] = [Math.round(nx * 100) / 100, Math.round(point.y * 100) / 100]
+      drag.moved = true
+      bumpFrame((n) => n + 1)
       return
     }
 
@@ -1146,6 +1499,14 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       return
     }
 
+    if (g.mode === 'vertex') {
+      const drag = roadDrag.current
+      roadDrag.current = null
+      g.mode = 'idle'
+      if (drag?.moved) onRoadPoints(drag.id, drag.points)
+      return
+    }
+
     if (g.mode === 'paint') {
       const stroke = strokeRef.current
       strokeRef.current = null
@@ -1188,24 +1549,36 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         onPlacePoi(wrapX(Math.round(x), base.width), Math.round(y))
       } else if (tool === 'move') {
         // Mover e so navegacao: um clique nao abre nem altera nada.
+      } else if (tool === 'road') {
+        addRoadPoint(x, y, event.clientX, event.clientY)
       } else if (tool === 'bucket' && temTinta) {
         const journal = new Journal()
-        const dirty = bucketFill(
-          activeLayer,
-          base,
-          wrapX(x, base.width),
-          y,
-          paintValue,
-          allowed,
-          journal,
-          keep,
-        )
+        // Regiao: o balde pega o pais (ou a agua) clicado inteiro, ilhas
+        // incluidas. Fora de qualquer territorio, a massa de terra, como sempre.
+        const owner = isRegionLayer(targetLayer) ? slotAt(x, y, territory) : 0
+        const dirty = owner
+          ? fillSlot(activeLayer, territory, base.width, owner, paintValue, journal, keep)
+          : bucketFill(
+              activeLayer,
+              base,
+              wrapX(x, base.width),
+              y,
+              paintValue,
+              allowed,
+              journal,
+              keep,
+            )
         if (dirty) {
           paintDirty(dirty)
           finishStroke(journal, dirty)
         }
       } else {
-        onSelect(pickAt(x, y))
+        const road = roadAt(x, y)
+        if (road) onSelect({ kind: 'road', id: road })
+        else if (regionMode) {
+          const slot = slotAt(x, y, regionLayers[regionLevel])
+          onSelect(slot ? { kind: 'region', level: regionLevel, slot } : pickAt(x, y))
+        } else onSelect(pickAt(x, y))
       }
     }
     g.mode = 'idle'
@@ -1226,12 +1599,33 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     // Fora dele, altitude e clima entram no lugar do material ("Terra", "Mar").
     const here = extra ? null : (hoverClimate?.(px, py) ?? m?.name)
     const parts = (extra ? [extra, t?.name] : [t?.name, b?.name, here]).filter(Boolean)
+    // Na visao Regioes, a regiao (do nivel em uso) vem primeiro.
+    if (regionMode) {
+      const slot = slotAt(cursor.x, cursor.y, regionLayers[regionLevel])
+      const r = slot ? regions.find((e) => e.level === regionLevel && e.slot === slot) : undefined
+      if (r) parts.unshift(r.name)
+    }
     return parts.length > 0 ? parts.join(' · ') : null
-  }, [cursor, slotAt, territory, biome, world, base, materials, hoverInfo, hoverClimate])
+  }, [cursor, slotAt, territory, biome, world, base, materials, hoverInfo, hoverClimate, regionMode, regionLayers, regionLevel, regions])
 
+  /**
+   * Quantos niveis de ponto aparecem neste zoom (ver POI_TIER_ZOOM). Pondo ou
+   * arrastando um ponto, todos: e preciso ver onde estao os outros.
+   */
+  const zoomRel = viewport.scale / fitScale
+  const tiersShown =
+    placingPoi || draggingPoi ? 3 : poiTiersAt(zoomRel)
+  const selectedPoi = selection?.kind === 'poi' ? selection.id : null
   const visiblePois = useMemo(
-    () => (showPois ? world.pois.filter((p) => visiblePoiTypes.has(p.type)) : []),
-    [world.pois, visiblePoiTypes, showPois],
+    () =>
+      showPois
+        ? world.pois.filter(
+            (p) =>
+              visiblePoiTypes.has(p.type) &&
+              (p.id === selectedPoi || POI_TYPES[p.type].tier <= tiersShown),
+          )
+        : [],
+    [world.pois, visiblePoiTypes, showPois, selectedPoi, tiersShown],
   )
 
   /** Cada ponto em cada copia do mapa que aparece na tela (o mapa da a volta). */
@@ -1248,6 +1642,52 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     }
     return out
   }, [visiblePois, viewport, size.w, base.width])
+
+  /** Pontos que se encostam na tela: fica o mais importante, com "+N". */
+  const clutter = useMemo(
+    () =>
+      declutterPois(
+        poiCopies.map(({ key, poi, sx, sy }) => ({
+          id: key,
+          x: sx,
+          y: sy,
+          half: poi.id === selectedPoi ? PIN_HALF : POI_TYPES[poi.type].size / 2,
+          rank: poiRank(poi.type),
+          selected: poi.id === selectedPoi,
+        })),
+      ),
+    [poiCopies, selectedPoi],
+  )
+  const shownPois = useMemo(() => poiCopies.filter((c) => clutter.kept.has(c.key)), [poiCopies, clutter])
+  const copyByKey = useMemo(() => new Map(poiCopies.map((c) => [c.key, c])), [poiCopies])
+
+  /**
+   * O "+N": aproxima ate os pontos do grupo se separarem (e o nivel de cada
+   * um aparecer), centrado neles.
+   */
+  const spreadGroup = (key: string) => {
+    const group = [key, ...(clutter.hidden.get(key) ?? [])].flatMap((k) => copyByKey.get(k) ?? [])
+    if (group.length < 2) return
+    const at = group.map(({ poi, shift }) => ({ x: poi.x + shift, y: poi.y, poi }))
+    let scale = viewport.scale * 1.5
+    for (let i = 0; i < at.length; i++) {
+      const tier = POI_TYPES[at[i]!.poi.type].tier
+      scale = Math.max(scale, fitScale * POI_TIER_ZOOM[tier - 1])
+      for (let j = i + 1; j < at.length; j++) {
+        const a = at[i]!
+        const b = at[j]!
+        const apart = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))
+        const need = (POI_TYPES[a.poi.type].size + POI_TYPES[b.poi.type].size) / 2 + 1
+        scale = Math.max(scale, apart > 0 ? need / apart : MAX_SCALE)
+      }
+    }
+    scale = Math.min(scale, MAX_SCALE)
+    const cx = at.reduce((sum, p) => sum + p.x, 0) / at.length
+    const cy = at.reduce((sum, p) => sum + p.y, 0) / at.length
+    animateTo({ scale, x: size.w / 2 - cx * scale, y: size.h / 2 - cy * scale })
+  }
+
+  const poiHover = useMentionHover(props.mentionEnv)
 
   /**
    * De longe, rios e lagoas nao sao desenhados nem nomeados: o mapa inteiro
@@ -1285,7 +1725,27 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     const ctx = measurer()
     const empty = { countries: [], poiSides: new Map<string, PoiSide>() }
     if (!ctx || !size.w) return empty
-    const countries = showLabels
+    // Na visao Regioes, os nomes sao os das regioes do nivel, em maiusculas.
+    const regionStats = regionInfo[regionLevel].stats
+    const countries = regionMode
+      ? showLabels
+        ? regions.flatMap((r) => {
+            const stats = r.level === regionLevel ? regionStats.get(r.slot) : undefined
+            if (!stats) return []
+            return [
+              {
+                slot: r.slot,
+                name: r.name.toLocaleUpperCase('pt-BR'),
+                sea: false,
+                anchor: r.labelPos ?? stats.anchor,
+                area: stats.area,
+                span: r.labelPos ? 0 : stats.span,
+                selected: selection?.kind === 'region' && selection.slot === r.slot,
+              },
+            ]
+          })
+        : []
+      : showLabels
       ? world.territories.flatMap((entity) => {
           const stats = territoryStats.get(entity.slot)
           if (!stats || hiddenSlots?.has(entity.slot)) return []
@@ -1303,13 +1763,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           ]
         })
       : []
-    const pois = poiCopies.map(({ key, poi, sx, sy }) => ({
+    const pois = shownPois.map(({ key, poi, sx, sy }) => ({
       id: key,
       name: poi.name,
       x: sx,
       y: sy,
-      rank: POI_TYPE_LIST.indexOf(poi.type),
-      selected: selection?.kind === 'poi' && selection.id === poi.id,
+      rank: poiRank(poi.type),
+      selected: poi.id === selectedPoi,
+      half: poi.id === selectedPoi ? PIN_HALF : POI_TYPES[poi.type].size / 2,
+      capital: poi.type === 'capital',
+      badge: clutter.hidden.has(key),
     }))
     return layoutLabels(
       countries,
@@ -1320,18 +1783,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
         ctx.letterSpacing = tracking + 'px'
         return ctx.measureText(text).width
       },
-      viewport.scale > POI_NAME_ZOOM
-        ? (text) => {
-            ctx.font = POI_NAME_FONT
-            ctx.letterSpacing = '0px'
-            return ctx.measureText(text).width
-          }
-        : null,
+      (text, capital) => {
+        ctx.font = capital ? POI_CAPITAL_FONT : POI_NAME_FONT
+        ctx.letterSpacing = capital ? '0.2px' : '0px'
+        return ctx.measureText(text).width
+      },
     )
-  }, [showLabels, world.territories, territoryStats, poiCopies, viewport, size, selection, base.width, hiddenSlots])
+  }, [showLabels, world.territories, territoryStats, shownPois, clutter, viewport, size, selection, selectedPoi, base.width, hiddenSlots, regionMode, regionLevel, regionInfo, regions])
 
   const cursorStyle =
-    placingPoi || areaTool
+    placingPoi || areaTool || tool === 'road'
       ? 'crosshair'
       : strokeTool && temTinta
         ? 'none'
@@ -1360,15 +1821,17 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     >
       <canvas ref={canvasRef} style={{ width: size.w, height: size.h }} />
 
-      <div className="map-overlay">
-        {poiCopies.map(({ key, poi, shift }) => (
+      <div className="map-overlay" onMouseOver={poiHover.onMouseOver} onMouseOut={poiHover.onMouseOut}>
+        {shownPois.map(({ key, poi, shift }) => (
           <PoiMarker
             key={key}
             poi={poi}
             shift={shift}
             viewport={viewport}
-            selected={selection?.kind === 'poi' && selection.id === poi.id}
+            selected={poi.id === selectedPoi}
             nameSide={labels.poiSides.get(key) ?? null}
+            more={(clutter.hidden.get(key) ?? []).flatMap((k) => copyByKey.get(k)?.poi.name ?? [])}
+            onMore={() => spreadGroup(key)}
             onPress={(event) => {
               onSelect({ kind: 'poi', id: poi.id })
               if (canMovePoi) {
@@ -1381,11 +1844,19 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
             }}
           />
         ))}
+        {!draggingPoi && poiHover.card}
       </div>
 
       {placingPoi ? (
         <div className="map-status map-status--action">
           Clique para posicionar: {POI_TYPES[placingPoi].label} (Esc cancela)
+        </div>
+      ) : tool === 'road' ? (
+        <div className="map-status map-status--action">
+          {roadDraft.length === 0
+            ? 'Estrada: clique onde ela começa (gruda num ponto do mapa perto)'
+            : roadDraft.length + (roadDraft.length === 1 ? ' ponto' : ' pontos') +
+              ' · Enter ou duplo clique termina · Backspace desfaz · Esc cancela'}
         </div>
       ) : (
         hovered && <div className="map-status">{hovered}</div>
@@ -1401,29 +1872,58 @@ interface PoiMarkerProps {
   shift: number
   viewport: Viewport
   selected: boolean
-  /** De que lado do alfinete vai o nome; null = sem nome (falta espaco). */
+  /** De que lado do simbolo vai o nome; null = sem nome (falta espaco). */
   nameSide: PoiSide
+  /** Os nomes dos pontos escondidos atras deste (encostados na tela). */
+  more: string[]
+  onMore: () => void
   onPress: (event: React.PointerEvent) => void
 }
 
-function PoiMarker({ poi, shift, viewport, selected, nameSide, onPress }: PoiMarkerProps) {
+function PoiMarker({ poi, shift, viewport, selected, nameSide, more, onMore, onPress }: PoiMarkerProps) {
   const info = POI_TYPES[poi.type]
+  const capital = poi.type === 'capital'
+  // A previa (useMentionHover) reconhece o ponto por estes atributos.
+  const mention = { 'data-mention': '', 'data-kind': 'p', 'data-id': poi.id, 'data-label': poi.name }
   return (
     <div
-      className={'poi' + (selected ? ' is-selected' : '')}
+      className={'poi' + (selected ? ' is-selected' : '') + (capital ? ' poi--capital' : '')}
       style={{
         left: (poi.x + shift) * viewport.scale + viewport.x,
         top: poi.y * viewport.scale + viewport.y,
       }}
       onPointerDown={onPress}
     >
-      <span className="poi-pin" style={{ background: info.color }}>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          {info.glyph}
-        </svg>
-      </span>
+      {selected ? (
+        <span className="poi-pin" style={{ background: info.color }} {...mention}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            {info.glyph}
+          </svg>
+        </span>
+      ) : (
+        <span className="poi-symbol" {...mention}>
+          <PoiMark type={poi.type} />
+        </span>
+      )}
+      {more.length > 0 && (
+        <button
+          type="button"
+          className="poi-count"
+          title={'Também aqui: ' + more.join(', ') + ' (clique para aproximar)'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onMore()
+          }}
+        >
+          +{more.length}
+        </button>
+      )}
       {nameSide && (
-        <span className={'poi-name' + (nameSide === 'left' ? ' poi-name--left' : '')}>
+        <span
+          className={'poi-name poi-name--' + nameSide + (capital ? ' poi-name--capital' : '')}
+          {...mention}
+        >
           {poi.name}
         </span>
       )}

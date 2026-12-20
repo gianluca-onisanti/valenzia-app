@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { REGION_LEVELS, type RegionLevel } from '@valenzia/shared'
 import type { ViewMode, ViewOptions } from '../lib/layers'
 import type { PoiType } from '../types'
-import { POI_TYPES, POI_TYPE_LIST } from '../lib/poiTypes'
+import { POI_TYPES, POI_TYPE_LIST, PoiMark } from '../lib/poiTypes'
 
 interface ToolbarProps {
   worldName: string
@@ -57,7 +58,18 @@ const VIEWS: { id: ViewMode; label: string; hint: string }[] = [
   },
   { id: 'politica', label: 'Política', hint: 'Só as cores dos países e das águas (2)' },
   { id: 'mista', label: 'Mista', hint: 'Bioma em hachura sobre a cor do país (3)' },
+  {
+    id: 'regioes',
+    label: 'Regiões',
+    hint: 'Continentes, regiões e sub-regiões, como um mapa-múndi (4)',
+  },
 ]
+
+const LEVEL_SHORT: Record<RegionLevel, string> = {
+  continente: 'Continentes',
+  regiao: 'Regiões',
+  subregiao: 'Sub-regiões',
+}
 
 export function Toolbar(props: ToolbarProps) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -199,6 +211,22 @@ export function Toolbar(props: ToolbarProps) {
         ))}
       </div>
 
+      {props.view.mode === 'regioes' && (
+        <div className="segmented segmented--small" role="radiogroup" aria-label="Nível das regiões">
+          {REGION_LEVELS.map((level) => (
+            <button
+              key={level}
+              role="radio"
+              aria-checked={(props.view.regionLevel ?? 'continente') === level}
+              className={(props.view.regionLevel ?? 'continente') === level ? 'active' : ''}
+              onClick={() => props.onView({ ...props.view, regionLevel: level })}
+            >
+              {LEVEL_SHORT[level]}
+            </button>
+          ))}
+        </div>
+      )}
+
       <button
         className={'icon-button' + (props.globe ? ' active' : '')}
         title="Ver como globo"
@@ -302,6 +330,19 @@ export function Toolbar(props: ToolbarProps) {
               />
               Nomes
             </label>
+            <label
+              className="menu-toggle"
+              title="Nomes e contornos discretos de continentes e regiões, conforme o zoom (fora da visão Regiões)"
+            >
+              <input
+                type="checkbox"
+                checked={props.view.regionHints !== false}
+                onChange={() =>
+                  props.onView({ ...props.view, regionHints: props.view.regionHints === false })
+                }
+              />
+              Mostrar regiões
+            </label>
             <div
               className={'menu-sub' + (poiMenu ? ' open' : '')}
               onMouseEnter={() => setPoiMenu(true)}
@@ -341,7 +382,9 @@ export function Toolbar(props: ToolbarProps) {
                           if (!props.showPois) props.onTogglePois()
                         }}
                       />
-                      <span className="dot" style={{ background: POI_TYPES[type].color }} />
+                      <span className="menu-poi-mark">
+                        <PoiMark type={type} />
+                      </span>
                       {POI_TYPES[type].label}
                     </label>
                   ))}

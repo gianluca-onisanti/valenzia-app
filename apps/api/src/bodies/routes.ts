@@ -200,8 +200,8 @@ export async function bodyRoutes(app: FastifyInstance, opts: { db: Database }) {
 
   /**
    * O Salvar: multipart com `document` (JSON) e as camadas `terrain`,
-   * `territory` e `biome` em PNG, mais as opcionais `relief`, `elevation` e
-   * `thumbnail`.
+   * `territory` e `biome` em PNG, mais as opcionais `relief`, `elevation`,
+   * as das regioes (`continente`, `regiao`, `subregiao`) e `thumbnail`.
    */
   app.put('/api/bodies/:id/document', async (request) => {
     const { id } = parse(idParams, request.params)
@@ -223,6 +223,9 @@ export async function bodyRoutes(app: FastifyInstance, opts: { db: Database }) {
       biome: files.biome,
       relief: files.relief,
       elevation: files.elevation,
+      continente: files.continente,
+      regiao: files.regiao,
+      subregiao: files.subregiao,
       thumbnail: files.thumbnail,
     })
   })

@@ -271,6 +271,12 @@ kbd {
   font-weight: 600;
 }
 
+/* A subchave do nivel na visao Regioes: menor, ao lado das visoes. */
+.segmented--small button {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
 .icon-button {
   display: grid;
   place-items: center;
@@ -333,6 +339,14 @@ kbd {
 .menu button:hover:not(:disabled),
 .menu-toggle:hover {
   background: var(--chrome-3);
+}
+
+/* A legenda dos pontos: o simbolo de atlas de cada tipo, numa caixa fixa. */
+.menu-poi-mark {
+  width: 16px;
+  display: grid;
+  place-items: center;
+  flex: none;
 }
 
 .menu button:disabled {
@@ -553,34 +567,98 @@ kbd {
 }
 
 .poi {
-  /* So o alfinete conta para o centro: ele cai exatamente no ponto, com ou
+  /* So o simbolo conta para o centro: ele cai exatamente no ponto, com ou
      sem o nome (que fica pendurado ao lado, fora da conta). */
   position: absolute;
   transform: translate(-50%, -50%);
   pointer-events: auto;
   cursor: pointer;
   white-space: nowrap;
+  animation: poi-in 0.18s ease-out;
 }
 
+@keyframes poi-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.poi-symbol {
+  display: grid;
+  place-items: center;
+  transition: transform 0.12s;
+}
+
+.poi:hover .poi-symbol {
+  transform: scale(1.3);
+}
+
+/* O simbolo de atlas (PoiMark): cor do tipo, contorno escuro, halo claro. */
+.poi-mark {
+  display: block;
+  overflow: visible;
+  flex: none;
+}
+
+.poi-mark-body {
+  fill: currentColor;
+  stroke: rgba(20, 29, 38, 0.9);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.poi .poi-mark,
+.globe-poi .poi-mark {
+  filter: drop-shadow(0 0 1px rgba(255, 251, 240, 0.9)) drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+}
+
+/* Simbolo de tracos: o contorno vai por baixo, mais grosso. */
+.poi-mark--stroked .poi-mark-body,
+.poi-mark--stroked .poi-mark-under {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.poi-mark--stroked .poi-mark-body {
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.poi-mark--stroked .poi-mark-under {
+  stroke: rgba(20, 29, 38, 0.9);
+  stroke-width: 3.2;
+}
+
+/* A capital: estrela na cor dela dentro de um anel escuro. */
+.poi-mark-body .poi-mark-ring {
+  fill: #1f1a14;
+  stroke: #fff4d6;
+  stroke-width: 0.9;
+}
+
+.poi-mark-body .poi-mark-star {
+  stroke: none;
+}
+
+/* O selecionado mostra o pino completo, com o icone. */
 .poi-pin {
   width: 22px;
   height: 22px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  border: 2px solid rgba(20, 29, 38, 0.9);
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(232, 185, 100, 0.5), 0 2px 5px rgba(0, 0, 0, 0.45);
   flex-shrink: 0;
-  transition: transform 0.12s;
+  animation: poi-pop 0.14s ease-out;
 }
 
-.poi:hover .poi-pin {
-  transform: scale(1.18);
-}
-
-.poi.is-selected .poi-pin {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(232, 185, 100, 0.5);
+@keyframes poi-pop {
+  from {
+    transform: scale(0.5);
+  }
 }
 
 .poi-pin svg {
@@ -589,24 +667,83 @@ kbd {
   fill: #1a2029;
 }
 
+/* Nome com halo creme nitido: legivel sobre qualquer cor de pais ou bioma. */
 .poi-name {
   position: absolute;
-  left: calc(100% + 5px);
-  top: 50%;
-  transform: translateY(-50%);
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 16px;
   color: #16202a;
   text-shadow:
-    0 0 3px #fff,
-    0 0 3px #fff,
-    0 0 4px #fff;
+    -1px -1px 0 #fffbf0,
+    1px -1px 0 #fffbf0,
+    -1px 1px 0 #fffbf0,
+    1px 1px 0 #fffbf0,
+    0 -1.5px 0 #fffbf0,
+    0 1.5px 0 #fffbf0,
+    -1.5px 0 0 #fffbf0,
+    1.5px 0 0 #fffbf0,
+    0 0 4px rgba(255, 251, 240, 0.9);
 }
 
-/* Sem lugar a direita (outro nome ou alfinete), o nome vai para a esquerda. */
+/* Os quatro lados (ver layoutLabels): a mesma folga de 4px do simbolo. */
+.poi-name--right {
+  left: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 .poi-name--left {
-  left: auto;
-  right: calc(100% + 5px);
+  right: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.poi-name--top {
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.poi-name--bottom {
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Capital: um pouco maior, mais forte e em terracota. */
+.poi-name--capital {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: #8a2b12;
+}
+
+.poi:hover .poi-name {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* "+N": pontos escondidos atras deste; o clique aproxima ate se separarem. */
+.poi-count {
+  position: absolute;
+  left: calc(100% - 3px);
+  bottom: calc(100% - 4px);
+  min-width: 14px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 251, 240, 0.9);
+  background: #1f2730;
+  color: #fff4d6;
+  font: 700 9px/11px Inter, Segoe UI, sans-serif;
+  cursor: zoom-in;
+}
+
+.poi-count:hover {
+  background: var(--accent);
+  color: #1a2029;
 }
 
 /* ---------------------------------------------------------------- painel */
@@ -768,6 +905,58 @@ kbd {
   font-size: 11.5px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* As regioes do pais, como o governo: pequenas, logo abaixo. */
+.detail-regions {
+  margin: 2px 0 0 23px;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Um link em forma de botao, sem moldura: o nome que leva a ficha. */
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.link-button:hover {
+  color: var(--accent);
+}
+
+/* Regioes: os botoes de criar por nivel e as secoes da lista. */
+.region-new {
+  margin-bottom: 6px;
+}
+
+.region-section + .region-section {
+  margin-top: 10px;
+}
+
+/* "em America do Sul · Europa": cabe na linha, corta com reticencias. */
+.region-in {
+  margin-left: auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A amostra da estrada: um tracinho vermelho tracejado. */
+.road-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 16px;
+  height: 0;
+  border-top: 2px dashed;
+  vertical-align: middle;
 }
 
 /* Historia aberta: o bloco fixo cresce e rola no lugar das abas. */
@@ -1406,14 +1595,8 @@ code {
   white-space: nowrap;
 }
 
-.iso-poi-dot {
-  display: block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(0, 0, 0, 0.6);
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
-  flex: none;
+.iso-poi .poi-mark {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.7)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
 }
 
 .iso-poi-name {
@@ -1426,6 +1609,23 @@ code {
   text-shadow:
     0 1px 2px rgba(0, 0, 0, 0.9),
     0 0 3px rgba(0, 0, 0, 0.8);
+}
+
+.iso-poi-name--capital {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: #ffd36b;
+}
+
+.iso-poi-more {
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: rgba(255, 244, 214, 0.18);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fff4d6;
 }
 
 .iso-poi:hover .iso-poi-name {
@@ -1530,17 +1730,17 @@ code {
   cursor: pointer;
 }
 
-.globe-poi span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(0, 0, 0, 0.65);
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.6);
+.globe-poi .poi-mark {
+  transition: transform 0.12s;
 }
 
-.globe-poi:hover span {
-  width: 11px;
-  height: 11px;
+.globe-poi:hover .poi-mark {
+  transform: scale(1.35);
+}
+
+.globe-poi.is-selected .poi-mark {
+  transform: scale(1.5);
+  filter: drop-shadow(0 0 2px var(--accent)) drop-shadow(0 0 1px var(--accent));
 }
 
 .globe-hint {
